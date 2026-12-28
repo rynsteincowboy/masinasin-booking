@@ -6,10 +6,10 @@ Members book virtual golf or the gymnasium by the hour, from a phone or computer
 
 - Anyone can sign up. They must open an emailed link to choose a password before they can book.
 - Both spaces are open 24/7, one booking per hour, with no limit on how much or how far ahead people book.
-- Signed-in members see who has each hour. Door codes are shown only to people with a booking.
+- Signed-in members see who has each hour. Instructions for a space are shown to people with a booking.
 - Members can cancel up to 2 hours ahead. Administrators can change that, and can cancel at any time.
 - Emails: confirmation, cancellation, and a reminder 24 hours ahead.
-- Administrators manage members, book for guests, block off time, set door codes, and download bookings.
+- Administrators manage members, book for guests, block off time, set instructions and rules, and download bookings.
 
 Bookings are stored as local clock time. The `America/Edmonton` time zone is used to know what time it is now.
 

@@ -106,15 +106,15 @@ test('cancelling: own bookings only, 2 hours notice, administrators any time', a
   assert.equal((await a('/book', { slots: [slot(14, '2027-01-10')] })).status, 200);
 });
 
-test('door codes go only to people with a booking', async t => {
+test('instructions go only to people with a booking', async t => {
   const { s, join } = await setup(t);
   const a = await join('Ann', 'ann@example.com'), lee = await join('Lee', 'lee@example.com');
-  await lee('/admin/settings', { cutoff: 2, spaces: [{ id: 'golf', code: '4821#', info: 'Side door' }, { id: 'gym', code: '', info: '' }] });
-  assert.ok(!JSON.stringify([(await a('/day')).body, (await a('/mine')).body]).includes('4821'));
+  await lee('/admin/settings', { cutoff: 2, spaces: [{ id: 'golf', info: 'Side door' }, { id: 'gym', info: '' }] });
+  assert.ok(!JSON.stringify([(await a('/day')).body, (await a('/mine')).body]).includes('Side door'));
   await a('/book', { slots: [slot(18), slot(19)] });
   const mine = (await a('/mine')).body.bookings;
-  assert.equal(mine.length, 1); assert.equal(mine[0].code, '4821#'); assert.equal(mine[0].hours, 2);
-  assert.match(s.mails.at(-1).lines[1], /6 PM to 8 PM\nDoor code: 4821#\nSide door/);
+  assert.equal(mine.length, 1); assert.equal(mine[0].info, 'Side door'); assert.equal(mine[0].hours, 2);
+  assert.match(s.mails.at(-1).lines[1], /6 PM to 8 PM\nSide door/);
 });
 
 test('administrators can book for a guest or member; members cannot', async t => {

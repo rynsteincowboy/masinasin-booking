@@ -121,7 +121,6 @@ const pages = {
         h('div', {},
           h('h2', {}, b.name),
           h('p', {}, `${fmtDate(b.date)}, ${hour(b.hour)} to ${hour(b.endHour)}`),
-          b.code && h('p', {}, 'Door code ', h('span', { class: 'code' }, b.code)),
           b.info && h('p', { class: 'muted' }, b.info)),
         b.canCancel
           ? h('button', { class: 'btn plain', onclick: async e => {
@@ -148,7 +147,7 @@ const pages = {
   // ---- Administration ----
   async admin(tab = 'members') {
     if (!me.admin) { location.hash = '#/book'; return h('div'); }
-    const tabs = { members: 'Members', block: 'Block time', settings: 'Door codes and rules', usage: 'Usage' };
+    const tabs = { members: 'Members', block: 'Block time', settings: 'Instructions and rules', usage: 'Usage' };
     if (!tabs[tab]) tab = 'members';
     return h('div', { class: 'stack' }, h('h1', {}, 'Admin'),
       h('div', { class: 'sub' }, Object.entries(tabs).map(([k, v]) => h('a', { href: '#/admin/' + k, 'aria-current': k === tab && 'page' }, v))),
@@ -252,7 +251,7 @@ async function openSlot(btn, sp, s) {
   const over = away < 0, allowed = !over && (me.admin || away > cutoff || away >= cutoff && cutoff === 0);
   const yes = await ask(`${sp.name}, ${hour(s.hour)} to ${hour(s.hour + 1)}`,
     [fmtDate(view.date), s.mine ? 'This is your booking.' : `Booked by ${s.who}.`,
-      ...(s.mine && !over ? [h('p', {}, h('a', { href: '#/mine', onclick: e => e.target.closest('dialog').close('') }, 'See the door code in My bookings'))] : []),
+      ...(s.mine && !over ? [h('p', {}, h('a', { href: '#/mine', onclick: e => e.target.closest('dialog').close('') }, 'See it in My bookings'))] : []),
       ...(!allowed && !over ? [`It's too late to cancel online. Bookings can be cancelled up to ${plural(cutoff, 'hour')} ahead.`] : [])],
     allowed && 'Cancel this hour', { no: 'Keep it' });
   if (yes) act(btn, async () => { await api('/cancel', { ids: [s.id] }); toast('That hour is open again.'); await goDay(view.date); });
@@ -264,7 +263,7 @@ const adminTabs = {
     const set = (m, f, on) => async e => {
       const btn = e.currentTarget;
       const q = f === 'admin'
-        ? on ? [`Make ${m.name} an administrator?`, ['They will be able to manage members, bookings and door codes.'], 'Make administrator', { danger: false }]
+        ? on ? [`Make ${m.name} an administrator?`, ['They will be able to manage members, bookings and rules.'], 'Make administrator', { danger: false }]
           : [`Remove ${m.name} as an administrator?`, ['They can still book as a member.'], 'Remove']
         : on ? [`Turn off ${m.name}'s account?`, ['They won\'t be able to sign in, and their upcoming bookings will be cancelled.'], 'Turn off'] : null;
       if (q && !await ask(...q)) return;
@@ -305,12 +304,11 @@ const adminTabs = {
     const s = await api('/admin/settings');
     return h('div', { class: 'panel' }, form([
       s.spaces.map(sp => h('div', { class: 'stack' }, h('h2', {}, sp.name),
-        field('Door code', input('code-' + sp.id, { value: sp.code, required: false, maxlength: 40, autocomplete: 'off' }), 'Shown only to people with a booking, on their bookings page and in their emails.'),
-        field('Instructions', h('textarea', { name: 'info-' + sp.id, rows: 2, maxlength: 500, value: sp.info }), 'Optional, such as which door to use or turning off the lights.'))),
+        field('Instructions', h('textarea', { name: 'info-' + sp.id, rows: 2, maxlength: 500, value: sp.info }), 'Optional, such as turning off the lights. Shown to people with a booking, on their bookings page and in their emails.'))),
       h('h2', {}, 'Cancelling'),
       field('Hours of notice members must give', input('cutoff', { type: 'number', min: 0, max: 168, value: s.cutoff, inputmode: 'numeric' }), 'Administrators can cancel at any time.'),
     ], 'Save', async v => {
-      await api('/admin/settings', { cutoff: +v.cutoff, spaces: s.spaces.map(sp => ({ id: sp.id, code: v['code-' + sp.id], info: v['info-' + sp.id] })) });
+      await api('/admin/settings', { cutoff: +v.cutoff, spaces: s.spaces.map(sp => ({ id: sp.id, info: v['info-' + sp.id] })) });
       toast('Saved.');
     }));
   },

@@ -9,7 +9,7 @@ function seed() {
   const s = { next: 1, me: null, cutoff: 2, tokens: {}, slots: [],
     users: [['Sample Admin', 'admin@example.com', 1], ['Sample Member', 'member@example.com', 0], ['Joan Sample', 'joan@example.com', 0], ['Ted Sample', 'ted@example.com', 0]]
       .map(([name, email, admin], i) => ({ id: i + 1, name, email, admin, disabled: 0, confirmed: 1 })),
-    spaces: [{ id: 'golf', name: 'Virtual golf', code: '1234', info: 'Sample instructions: turn off the projector when you leave.' }, { id: 'gym', name: 'Gymnasium', code: '5678', info: '' }] };
+    spaces: [{ id: 'golf', name: 'Virtual golf', info: 'Sample instructions: turn off the projector when you leave.' }, { id: 'gym', name: 'Gymnasium', info: '' }] };
   const put = (space, day, hour, user_id, label) => s.slots.push({ id: s.next++, space, date: addDays(today, day), hour,
     kind: user_id ? 'booking' : 'block', user_id: user_id || null, label: label || null, block_id: label ? 'b1' : null });
   for (const [sp, d, h, u] of [['golf', 0, 19, 3], ['golf', 0, 20, 3], ['gym', 0, 21, 4], ['golf', 1, 10, 4], ['golf', 1, 18, 2], ['golf', 1, 19, 2], ['gym', 2, 16, 3], ['golf', 3, 13, 3]]) put(sp, d, h, u);
@@ -68,8 +68,8 @@ const routes = {
     return {};
   },
   '/mine': (b, me) => ({ cutoff: s.cutoff, bookings: toRanges(s.slots.filter(x => x.user_id === me.id && !over(x))).map(r => {
-    const { name, code, info } = space(r.space);
-    return { ...r, name, code, info, canCancel: !!me.admin || r.startMs - localNow().ms >= s.cutoff * H };
+    const { name, info } = space(r.space);
+    return { ...r, name, info, canCancel: !!me.admin || r.startMs - localNow().ms >= s.cutoff * H };
   }) }),
   '/cancel': (b, me) => {
     for (const id of b.ids) {
@@ -105,7 +105,7 @@ const routes = {
   '/admin/unblock': b => { s.slots = s.slots.filter(x => x.block_id !== b.id || over(x)); return {}; },
   '/admin/settings': b => {
     if (!b) return { cutoff: s.cutoff, spaces: s.spaces };
-    s.cutoff = b.cutoff; for (const x of b.spaces) Object.assign(space(x.id), { code: clean(x.code, 40), info: clean(x.info, 500) });
+    s.cutoff = b.cutoff; for (const x of b.spaces) space(x.id).info = clean(x.info, 500);
     return {};
   },
   '/admin/usage': () => Object.entries(Object.groupBy(s.slots.filter(x => x.kind === 'booking'), x => x.date.slice(0, 7))).sort().reverse()

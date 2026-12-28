@@ -255,7 +255,7 @@ export function createApp({ db, send, baseUrl, adminEmails = [], now = () => new
   const cancelLine = () => { const n = cutoff(); return `Plans changed? Please cancel ${n ? `at least ${n} hour${n === 1 ? '' : 's'} ahead ` : ''}so someone else can use the time.`; };
   const bookingLines = ranges => ranges.map(r => {
     const s = q('SELECT * FROM spaces WHERE id=?').get(r.space);
-    return [`${s.name}: ${rangeLabel(r)}`, s.code && `Door code: ${s.code}`, s.info].filter(Boolean).join('\n');
+    return [`${s.name}: ${rangeLabel(r)}`, s.info].filter(Boolean).join('\n');
   });
 
   api.get('/mine', member, (req, res) => {
@@ -264,7 +264,7 @@ export function createApp({ db, send, baseUrl, adminEmails = [], now = () => new
       .filter(s => slotMs(s.date, s.hour) + 36e5 > c.ms);
     res.json({ cutoff: n, bookings: toRanges(rows).map(r => {
       const s = q('SELECT * FROM spaces WHERE id=?').get(r.space);
-      return { ids: r.ids, date: r.date, hour: r.hour, endHour: r.endHour, hours: r.hours, name: s.name, code: s.code, info: s.info,
+      return { ids: r.ids, date: r.date, hour: r.hour, endHour: r.endHour, hours: r.hours, name: s.name, info: s.info,
         canCancel: !!req.user.admin || r.startMs - c.ms >= n * 36e5 };
     }) });
   });
@@ -355,7 +355,7 @@ export function createApp({ db, send, baseUrl, adminEmails = [], now = () => new
     db.tx(() => {
       q("UPDATE settings SET value=? WHERE key='cutoff'").run(String(n));
       for (const s of req.body.spaces)
-        q('UPDATE spaces SET code=?, info=? WHERE id=?').run(text(s.code, 40), text(s.info, 500), String(s.id));
+        q('UPDATE spaces SET info=? WHERE id=?').run(text(s.info, 500), String(s.id));
     });
     res.json({ ok: true });
   });

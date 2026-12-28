@@ -25,7 +25,7 @@ export function openDb(file) {
     );
     CREATE TABLE IF NOT EXISTS spaces (
       id TEXT PRIMARY KEY, name TEXT NOT NULL,
-      code TEXT NOT NULL DEFAULT '', info TEXT NOT NULL DEFAULT ''
+      info TEXT NOT NULL DEFAULT ''
     );
     CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     -- One row per booked or blocked hour. The UNIQUE rule is what makes a double booking impossible.
