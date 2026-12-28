@@ -2,7 +2,7 @@ import express from 'express';
 import { randomBytes, randomUUID, createHash, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { localNow, slotMs, addDays, validDate, toRanges, rangeLabel, hourLabel, dateLabel } from './time.js';
+import { localNow, slotMs, addDays, validDate, toRanges, rangeLabel, hourLabel, dateLabel, weekday } from './time.js';
 
 const scryptAsync = promisify(scrypt);
 const DAY = 864e5;
@@ -21,7 +21,7 @@ async function checkPassword(pw, stored) {
   return ok && !!stored;
 }
 
-class Oops extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+class Oops extends Error { constructor(status, msg, extra) { super(msg); this.status = status; this.extra = extra; } }
 const need = (ok, msg, status = 400) => { if (!ok) throw new Oops(status, msg); };
 const text = (v, max) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
 const isHour = h => Number.isInteger(h) && h >= 0 && h <= 23;
@@ -36,10 +36,6 @@ export function createApp({ db, send, baseUrl, adminEmails = [], now = () => new
   const cutoff = () => +q("SELECT value FROM settings WHERE key='cutoff'").get().value;
   // Booking changes must stand even if the mail service is down, so failures are logged, not thrown.
   const mail = m => send(m).catch(e => console.error('Email failed:', m.subject, '-', e.message));
-
-  // If nobody is an administrator yet, promote confirmed members named in ADMIN_EMAILS.
-  if (!q('SELECT 1 FROM users WHERE admin=1').get())
-    for (const e of admins) q('UPDATE users SET admin=1 WHERE email=? AND pw IS NOT NULL').run(e);
 
   const hits = new Map();
   function limit(key, max, minutes) {
@@ -96,15 +92,27 @@ export function createApp({ db, send, baseUrl, adminEmails = [], now = () => new
   const publicUser = u => u && { id: u.id, name: u.name, email: u.email, admin: !!u.admin };
 
   // ---- Accounts ----
-  // Whoever can open the emailed link chooses the password, so nobody can set up
-  // (or take over) an account for an address that isn't theirs.
-  function emailLink(user, subject, line, label) {
+  // There is no public sign-up: administrators add members. Each member chooses their own
+  // password from an emailed link, so administrators never know anyone's password.
+  function emailLink(user, subject, line, label, days = 1) {
     const t = newToken();
     q('DELETE FROM tokens WHERE user_id=? OR expires<?').run(user.id, Date.now());
-    q('INSERT INTO tokens VALUES (?,?,?)').run(sha(t), user.id, Date.now() + DAY);
-    return send({ to: user.email, subject, lines: [line, 'This link works for 24 hours. If you didn\'t ask for it, you can ignore this email.'],
+    q('INSERT INTO tokens VALUES (?,?,?)').run(sha(t), user.id, Date.now() + days * DAY);
+    return send({ to: user.email, subject, lines: [line, `This link works for ${days === 1 ? '24 hours' : `${days} days`}. If you weren\'t expecting it, you can ignore this email.`],
       button: { label, url: `${baseUrl}/#/set/${t}` } });
   }
+  const invite = u => emailLink(u, 'Your account for Masinasin golf and gym bookings',
+    `You\'ve been added as a member who can book virtual golf and the gym at the Masinasin Community Center. Choose a password to get started. Your username is your email address, ${u.email}.`,
+    'Choose my password', 7);
+
+  // The people in ADMIN_EMAILS are the first administrators. They are added and invited when the site starts.
+  for (const e of admins) {
+    const u = q('INSERT INTO users (email,name,admin) VALUES (?,?,1) ON CONFLICT DO NOTHING RETURNING *').get(e, e.split('@')[0]);
+    if (u) invite(u).catch(err => console.error('Administrator invitation failed. They can use "Forgot your password?" instead:', err.message));
+  }
+  if (!q('SELECT 1 FROM users WHERE admin=1').get())
+    for (const e of admins) q('UPDATE users SET admin=1 WHERE email=?').run(e);
+
   const cleanEmail = v => {
     const e = text(v, 254).toLowerCase();
     need(/^[^\s@<>,;:"]+@[^\s@<>,;:"]+\.[^\s@<>,;:"]+$/.test(e), 'Please enter a valid email address.');
@@ -118,23 +126,6 @@ export function createApp({ db, send, baseUrl, adminEmails = [], now = () => new
   }
 
   api.get('/me', (req, res) => res.json({ user: publicUser(req.user) || null }));
-
-  api.post('/signup', async (req, res) => {
-    const email = cleanEmail(req.body.email), name = text(req.body.name, 60);
-    need(name.length >= 2, 'Please enter your name.');
-    limit('mail-ip:' + req.client_ip, 20, 60); limit('mail:' + email, 4, 60);
-    let u = q('SELECT * FROM users WHERE email=?').get(email);
-    if (u?.pw) {
-      if (!u.disabled) await trySend(emailLink(u, 'You already have a Masinasin booking account',
-        'Someone asked to sign up with this email address, but you already have an account. You can sign in as usual, or use this link to choose a new password.', 'Choose a new password'));
-    } else {
-      if (u) q('UPDATE users SET name=? WHERE id=?').run(name, u.id);
-      else u = q('INSERT INTO users (email,name) VALUES (?,?) RETURNING *').get(email, name);
-      if (!u.disabled) await trySend(emailLink(u, 'Confirm your email for Masinasin bookings',
-        'Thanks for signing up to book virtual golf and the gym. Confirm your email address and choose a password to get started.', 'Confirm my email'));
-    }
-    res.json({ ok: true });
-  });
 
   api.post('/forgot', async (req, res) => {
     const email = cleanEmail(req.body.email);
@@ -163,9 +154,8 @@ export function createApp({ db, send, baseUrl, adminEmails = [], now = () => new
     const pw = await hashPassword(req.body.password);
     const u = db.tx(() => {
       const u = byToken(req.body.token); // check again: the link may have been used while hashing
-      const makeAdmin = !u.pw && admins.includes(u.email.toLowerCase()) ? 1 : u.admin;
-      q('UPDATE users SET pw=?, admin=?, name=? WHERE id=?')
-        .run(pw, makeAdmin, (!u.pw && text(req.body.name, 60)) || u.name, u.id);
+      q('UPDATE users SET pw=?, name=? WHERE id=?')
+        .run(pw, (!u.pw && text(req.body.name, 60)) || u.name, u.id);
       q('DELETE FROM tokens WHERE user_id=?').run(u.id);
       q('DELETE FROM sessions WHERE user_id=?').run(u.id);
       return u;
@@ -180,7 +170,7 @@ export function createApp({ db, send, baseUrl, adminEmails = [], now = () => new
     need(typeof req.body.password === 'string' && req.body.password.length <= 200, 'Please enter your password.');
     const u = q('SELECT * FROM users WHERE email=?').get(email);
     const ok = await checkPassword(req.body.password, u?.pw);
-    need(ok, 'That email and password don\'t match. If you just signed up, check your email for the confirmation link first.', 401);
+    need(ok, 'That email and password don\'t match. If you\'re new, open the invitation in your email first.', 401);
     need(!u.disabled, 'This account has been turned off. Please contact an administrator.', 403);
     q('DELETE FROM sessions WHERE expires<?').run(Date.now());
     signIn(res, u.id);
@@ -218,19 +208,19 @@ export function createApp({ db, send, baseUrl, adminEmails = [], now = () => new
       date, now: { date: c.date, hour: c.hour }, cutoff: cutoff(),
       spaces: q('SELECT id,name FROM spaces ORDER BY id').all(),
       slots: q(`${SLOT} WHERE s.date=? ORDER BY s.hour`).all(date).map(s => ({
-        id: s.id, space: s.space, hour: s.hour, kind: s.kind, who: who(s), mine: s.user_id === req.user.id,
+        id: s.id, space: s.space, hour: s.hour, kind: s.kind, who: who(s), mine: s.user_id === req.user.id, repeats: !!s.series_id,
       })),
     });
   });
 
   api.post('/book', member, (req, res) => {
-    const { slots, memberId, guest } = req.body, c = clock();
+    const { slots, memberId, guest, repeatUntil, skip } = req.body, c = clock();
     need(Array.isArray(slots) && slots.length > 0 && slots.length <= 48, 'Pick at least one hour.');
     let user = req.user, label = null;
     if (memberId || guest) {
       need(req.user.admin, 'Only administrators can book for someone else.', 403);
       if (memberId) {
-        user = q('SELECT * FROM users WHERE id=? AND disabled=0 AND pw IS NOT NULL').get(Number(memberId));
+        user = q('SELECT * FROM users WHERE id=? AND disabled=0').get(Number(memberId));
         need(user, 'Member not found.');
       } else { user = null; label = text(guest, 60); need(label, 'Please enter a name.'); }
     }
@@ -239,24 +229,54 @@ export function createApp({ db, send, baseUrl, adminEmails = [], now = () => new
       // The hour in progress can still be booked, for people who turn up and find it free.
       need(slotMs(s.date, s.hour) + 36e5 > c.ms, 'That hour has already passed.');
     }
-    const made = db.tx(() => slots.map(s => {
-      const soon = slotMs(s.date, s.hour) - c.ms <= DAY ? 1 : 0; // booked under a day ahead: no reminder needed
-      const row = q(`INSERT INTO slots (space,date,hour,kind,user_id,label,reminded) VALUES (?,?,?,'booking',?,?,?)
-        ON CONFLICT DO NOTHING RETURNING *`).get(s.space, s.date, s.hour, user?.id ?? null, label, soon);
-      need(row, `Sorry, ${spaceName(s.space)} at ${hourLabel(s.hour)} was just taken. Nothing was booked; please pick again.`, 409);
-      return row;
-    }));
+    const first = slots[0].date, last = repeatUntil || first;
+    if (repeatUntil) {
+      need(slots.every(s => s.date === first), 'Bad booking');
+      need(validDate(last) && last >= addDays(first, 7), 'The last date needs to be at least a week later.');
+      need(last <= addDays(first, 366), 'Bookings can repeat for up to one year.');
+    }
+    // Each run of back-to-back hours in one space becomes its own repeating booking.
+    const runs = repeatUntil ? toRanges(slots.map((s, id) => ({ ...s, id }))) : [];
+    const seriesOf = new Map(runs.flatMap(r => { const id = randomUUID(); return r.ids.map(i => [i, id]); }));
+    const find = q(`${SLOT} WHERE s.space=? AND s.date=? AND s.hour=?`);
+    const add = q(`INSERT INTO slots (space,date,hour,kind,user_id,label,reminded,series_id) VALUES (?,?,?,'booking',?,?,?,?) RETURNING *`);
+
+    // The transaction holds the write lock, so nothing can be taken between checking and booking.
+    const { made, clashes } = db.tx(() => {
+      const made = [], clashes = [];
+      let free = 0;
+      for (let days = 0; addDays(first, days) <= last; days += 7) {
+        const week = slots.map(s => ({ ...s, date: addDays(s.date, days) }));
+        const hit = week.map(s => find.get(s.space, s.date, s.hour)).find(Boolean);
+        if (hit) { clashes.push({ date: hit.date, hour: hit.hour, name: spaceName(hit.space), who: who(hit) }); continue; }
+        free++;
+        week.forEach((s, i) => made.push(add.get(s.space, s.date, s.hour, user?.id ?? null, label,
+          slotMs(s.date, s.hour) - c.ms <= DAY ? 1 : 0, // booked under a day ahead: no reminder needed
+          seriesOf.get(i) ?? null)));
+      }
+      if (clashes.length && !repeatUntil)
+        throw new Oops(409, `Sorry, ${clashes[0].name} at ${hourLabel(clashes[0].hour)} was just taken. Nothing was booked; please pick again.`);
+      need(free, 'Every one of those dates is already taken. Nothing was booked.', 409);
+      if (clashes.length && !skip) throw new Oops(409, 'Some of those dates are already taken. Nothing was booked.', { clashes, free });
+      return { made, clashes };
+    });
     if (user) mail({ to: user.email, subject: 'Your Masinasin booking is confirmed',
-      lines: ['You\'re booked:', ...bookingLines(toRanges(made)), cancelLine()], button: myBookings });
+      lines: ['You\'re booked:', ...bookingLines(toRanges(made)),
+        ...(clashes.length ? [`Not booked, because the time was already taken:\n${clashes.map(x => dateLabel(x.date)).join('\n')}`] : []),
+        cancelLine()], button: myBookings });
     res.json({ ok: true });
   });
 
   const myBookings = { label: 'See my bookings', url: `${baseUrl}/#/mine` };
   const cancelLine = () => { const n = cutoff(); return `Plans changed? Please cancel ${n ? `at least ${n} hour${n === 1 ? '' : 's'} ahead ` : ''}so someone else can use the time.`; };
-  const bookingLines = ranges => ranges.map(r => {
-    const s = q('SELECT * FROM spaces WHERE id=?').get(r.space);
-    return [`${s.name}: ${rangeLabel(r)}`, s.info].filter(Boolean).join('\n');
-  });
+  /** One line per booking, with the weeks of a repeating booking rolled into a single line. */
+  function summarize(ranges) {
+    const groups = Map.groupBy(ranges, r => (r.series ? `${r.series} ${r.hour} ${r.hours}` : r));
+    return [...groups.values()].map(g => ({ space: g[0].space, text: `${spaceName(g[0].space)}: ` + (g.length === 1 ? rangeLabel(g[0])
+      : `${g.length} ${weekday(g[0].date)}s, ${hourLabel(g[0].hour)} to ${hourLabel(g[0].endHour)}, from ${dateLabel(g[0].date)} to ${dateLabel(g.at(-1).date)}`) }));
+  }
+  const bookingLines = ranges => summarize(ranges).map(r =>
+    [r.text, q('SELECT info FROM spaces WHERE id=?').get(r.space).info].filter(Boolean).join('\n'));
 
   api.get('/mine', member, (req, res) => {
     const c = clock(), n = cutoff();
@@ -264,14 +284,14 @@ export function createApp({ db, send, baseUrl, adminEmails = [], now = () => new
       .filter(s => slotMs(s.date, s.hour) + 36e5 > c.ms);
     res.json({ cutoff: n, bookings: toRanges(rows).map(r => {
       const s = q('SELECT * FROM spaces WHERE id=?').get(r.space);
-      return { ids: r.ids, date: r.date, hour: r.hour, endHour: r.endHour, hours: r.hours, name: s.name, info: s.info,
+      return { ids: r.ids, series: r.series, date: r.date, hour: r.hour, endHour: r.endHour, hours: r.hours, name: s.name, info: s.info,
         canCancel: !!req.user.admin || r.startMs - c.ms >= n * 36e5 };
     }) });
   });
 
   api.post('/cancel', member, (req, res) => {
     const ids = req.body.ids, c = clock(), n = cutoff();
-    need(Array.isArray(ids) && ids.length && ids.length <= 500 && ids.every(Number.isInteger), 'Bad request');
+    need(Array.isArray(ids) && ids.length && ids.length <= 100 && ids.every(Number.isInteger), 'Bad request');
     const gone = db.tx(() => ids.map(id => {
       const s = q(`${SLOT} WHERE s.id=?`).get(id);
       need(s && (req.user.admin || s.user_id === req.user.id), 'That booking no longer exists.', 404);
@@ -282,16 +302,67 @@ export function createApp({ db, send, baseUrl, adminEmails = [], now = () => new
       q('DELETE FROM slots WHERE id=?').run(id);
       return s;
     }));
-    const byUser = Map.groupBy(gone.filter(s => s.user_email), s => s.user_id);
-    for (const [uid, rows] of byUser) mail({ to: rows[0].user_email, subject: 'Your Masinasin booking was cancelled',
-      lines: [uid === req.user.id ? 'You cancelled:' : 'An administrator cancelled your booking:',
-        ...toRanges(rows).map(r => `${spaceName(r.space)}: ${rangeLabel(r)}`)] });
+    cancelMail(req.user, gone);
     res.json({ ok: true });
   });
+
+  // Cancels one repeating booking from the chosen date onward.
+  api.post('/cancel-series', member, (req, res) => {
+    const c = clock(), n = cutoff();
+    const gone = db.tx(() => {
+      const s = q(`${SLOT} WHERE s.id=?`).get(Number(req.body.id));
+      need(s?.series_id && (req.user.admin || s.user_id === req.user.id), 'That booking no longer exists.', 404);
+      const rows = q(`${SLOT} WHERE s.series_id=? AND s.date>=?`).all(s.series_id, s.date).filter(x => {
+        const start = slotMs(x.date, x.hour);
+        return req.user.admin ? start + 36e5 > c.ms : start - c.ms >= n * 36e5;
+      });
+      need(rows.length, 'It\'s too late to cancel that online. Please contact an administrator.', 403);
+      for (const x of rows) q('DELETE FROM slots WHERE id=?').run(x.id);
+      return rows;
+    });
+    cancelMail(req.user, gone);
+    res.json({ ok: true });
+  });
+
+  function cancelMail(by, gone) {
+    const byUser = Map.groupBy(gone.filter(s => s.user_email), s => s.user_id);
+    for (const [uid, rows] of byUser) mail({ to: rows[0].user_email, subject: 'Your Masinasin booking was cancelled',
+      lines: [uid === by.id ? 'You cancelled:' : 'An administrator cancelled your booking:',
+        ...summarize(toRanges(rows)).map(r => r.text)] });
+  }
 
   // ---- Administration ----
   api.get('/admin/members', admin, (req, res) => res.json(
     q(`SELECT id,name,email,admin,disabled,pw IS NOT NULL AS confirmed,created FROM users ORDER BY name COLLATE NOCASE`).all()));
+
+  api.post('/admin/add', admin, async (req, res) => {
+    const email = cleanEmail(req.body.email), name = text(req.body.name, 60);
+    need(name.length >= 2, 'Please enter their name.');
+    const u = q('INSERT INTO users (email,name) VALUES (?,?) ON CONFLICT DO NOTHING RETURNING *').get(email, name);
+    need(u, 'There is already an account with that email address.', 409);
+    res.json({ sent: await tryInvite(u) });
+  });
+  const tryInvite = u => invite(u).then(() => true, e => { console.error('Invitation failed:', e.message); return false; });
+
+  const notJoined = id => {
+    const u = q('SELECT * FROM users WHERE id=? AND pw IS NULL').get(Number(id));
+    need(u, 'They have already set up their account.');
+    return u;
+  };
+  api.post('/admin/invite', admin, async (req, res) => {
+    const u = notJoined(req.body.id);
+    need(!u.disabled, 'Turn their account on first.');
+    res.json({ sent: await tryInvite(u) });
+  });
+  // Only for people who never joined, such as a mistyped email. Anyone else is turned off, which keeps the history.
+  api.post('/admin/remove', admin, (req, res) => {
+    db.tx(() => {
+      const u = notJoined(req.body.id);
+      q('DELETE FROM slots WHERE user_id=?').run(u.id);
+      q('DELETE FROM users WHERE id=?').run(u.id);
+    });
+    res.json({ ok: true });
+  });
 
   api.post('/admin/member', admin, (req, res) => {
     const { id, field, on } = req.body;
@@ -299,7 +370,7 @@ export function createApp({ db, send, baseUrl, adminEmails = [], now = () => new
     need(id !== req.user.id, 'You can\'t change your own access. Ask another administrator.');
     const u = q('SELECT * FROM users WHERE id=?').get(id);
     need(u, 'Member not found.', 404);
-    need(field !== 'admin' || !on || u.pw, 'They need to confirm their email first.');
+    need(field !== 'admin' || !on || u.pw, 'They need to accept their invitation first.');
     db.tx(() => {
       q(`UPDATE users SET ${field}=? WHERE id=?`).run(on ? 1 : 0, id);
       if (field === 'disabled' && on) {
@@ -378,7 +449,7 @@ export function createApp({ db, send, baseUrl, adminEmails = [], now = () => new
   app.use((err, req, res, next) => {
     const status = err.status || 500;
     if (status >= 500 && !(err instanceof Oops)) console.error(err);
-    res.status(status).json({ error: err instanceof Oops ? err.message : 'Something went wrong. Please try again.' });
+    res.status(status).json({ ...err.extra, error: err instanceof Oops ? err.message : 'Something went wrong. Please try again.' });
   });
 
   /** Emails everyone whose booking starts within a day. Safe to call as often as you like. */

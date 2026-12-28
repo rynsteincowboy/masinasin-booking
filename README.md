@@ -4,7 +4,8 @@ Members book virtual golf or the gymnasium by the hour, from a phone or computer
 
 ## How it works
 
-- Anyone can sign up. They must open an emailed link to choose a password before they can book.
+- Only members can book, and only administrators can add members. A new member gets an emailed link to choose a password. Their email address is their username.
+- Any booking can repeat every week, for up to a year. If some dates are taken, the member can book the rest.
 - Both spaces are open 24/7, one booking per hour, with no limit on how much or how far ahead people book.
 - Signed-in members see who has each hour. Instructions for a space are shown to people with a booking.
 - Members can cancel up to 2 hours ahead. Administrators can change that, and can cancel at any time.
@@ -27,7 +28,7 @@ Run the tests with `npm test`.
 
 | Name | What it is |
 | --- | --- |
-| `ADMIN_EMAILS` | The administrators' emails, separated by commas. They become administrators when they confirm their accounts. |
+| `ADMIN_EMAILS` | The administrators' emails, separated by commas. They are added and emailed an invitation when the site starts. |
 | `BASE_URL` | The site's public address, with https:// |
 | `SMTP_URL` | Email service login, such as `smtps://user:password@smtp.example.com:465` |
 | `MAIL_FROM` | The sender, such as `Masinasin Community Center <bookings@example.com>` |

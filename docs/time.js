@@ -35,11 +35,12 @@ export function toRanges(rows) {
   const out = [];
   for (const r of sorted) {
     const start = slotMs(r.date, r.hour), last = out.at(-1);
-    if (last && last.space === r.space && last.endMs === start) {
+    if (last && last.space === r.space && last.series === (r.series_id ?? null) && last.endMs === start) {
       last.endMs += HOUR; last.ids.push(r.id);
-    } else out.push({ space: r.space, date: r.date, hour: r.hour, startMs: start, endMs: start + HOUR, ids: [r.id] });
+    } else out.push({ space: r.space, series: r.series_id ?? null, date: r.date, hour: r.hour, startMs: start, endMs: start + HOUR, ids: [r.id] });
   }
   return out.sort((a, b) => a.startMs - b.startMs)
     .map(r => ({ ...r, hours: r.ids.length, endHour: (r.hour + r.ids.length) % 24 }));
 }
+export const weekday = d => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-CA', { timeZone: 'UTC', weekday: 'long' });
 export const rangeLabel = r => `${dateLabel(r.date)}, ${hourLabel(r.hour)} to ${hourLabel(r.endHour)}`;

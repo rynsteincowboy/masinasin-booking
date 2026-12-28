@@ -10,7 +10,7 @@ export function openDb(file) {
       id INTEGER PRIMARY KEY,
       email TEXT NOT NULL UNIQUE COLLATE NOCASE,
       name TEXT NOT NULL,
-      pw TEXT,                          -- NULL until the email address is confirmed
+      pw TEXT,                          -- NULL until they open their invitation and choose one
       admin INTEGER NOT NULL DEFAULT 0,
       disabled INTEGER NOT NULL DEFAULT 0,
       created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -37,11 +37,13 @@ export function openDb(file) {
       user_id INTEGER REFERENCES users(id),
       label TEXT,                       -- guest name, or the reason for a block
       block_id TEXT,
+      series_id TEXT,                   -- shared by every week of a repeating booking
       reminded INTEGER NOT NULL DEFAULT 0,
       created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
       UNIQUE (space, date, hour)
     );
     CREATE INDEX IF NOT EXISTS slots_user ON slots(user_id, date);
+    CREATE INDEX IF NOT EXISTS slots_series ON slots(series_id);
     INSERT OR IGNORE INTO spaces (id, name) VALUES ('golf', 'Virtual golf'), ('gym', 'Gymnasium');
     INSERT OR IGNORE INTO settings VALUES ('cutoff', '2');
   `);

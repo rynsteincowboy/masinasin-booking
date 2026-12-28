@@ -15,6 +15,7 @@ async function setup(t, { fail = false } = {}) {
   const { app, sendReminders } = createApp({ db, baseUrl: base, adminEmails: ['Lee@example.com'], now: () => s.now,
     send: async m => { if (s.fail) throw new Error('down'); s.mails.push(m); } });
   handler = app;
+  const linkIn = m => m.button.url.split('/set/')[1];
   const client = () => {
     let cookie = '';
     return async (path, body, headers = {}) => {
@@ -27,28 +28,85 @@ async function setup(t, { fail = false } = {}) {
   };
   const join = async (name, email) => {
     const c = client();
-    assert.equal((await c('/signup', { name, email })).status, 200);
-    const token = s.mails.at(-1).button.url.split('/set/')[1];
-    assert.equal((await c('/password', { token, password: 'correct horse' })).status, 200);
-    return Object.assign(c, { token });
+    if (lee) assert.equal((await lee('/admin/add', { name, email })).body.sent, true);
+    const token = linkIn(s.mails.at(-1));
+    assert.equal((await c('/password', { token, password: 'correct horse', name })).status, 200);
+    return Object.assign(c, { token, id: (await c('/me')).body.user.id });
   };
-  return { s, db, client, join, sendReminders };
+  let lee;
+  const admin = lee = await join('Lee', 'lee@example.com');
+  return { s, db, client, join, lee: admin, sendReminders };
 }
 const slot = (hour, date = '2027-01-12', space = 'golf') => ({ space, date, hour });
 
-test('sign-up needs a confirmed email, and links work once', async t => {
-  const { s, client, join } = await setup(t);
+test('only administrators can add members, and links work once', async t => {
+  const { s, client, join, lee } = await setup(t);
   const c = client();
-  await c('/signup', { name: 'Pat Doe', email: 'pat@example.com' });
-  assert.equal((await c('/me')).body.user, null);
-  assert.equal((await c('/day')).status, 401);
-  assert.equal((await c('/login', { email: 'pat@example.com', password: 'anything1' })).status, 401);
+  assert.equal((await c('/signup', { name: 'Pat Doe', email: 'pat@example.com' })).status, 404);
   const sam = await join('Sam Roe', 'sam@example.com');
   assert.equal((await sam('/me')).body.user.name, 'Sam Roe');
   assert.equal((await client()('/password', { token: sam.token, password: 'another pass' })).status, 400);
-  // signing up again never exposes that the account exists
-  assert.deepEqual((await c('/signup', { name: 'X Y', email: 'sam@example.com' })).body, { ok: true });
-  assert.match(s.mails.at(-1).subject, /already have/);
+  for (const p of ['add', 'invite', 'remove']) {
+    assert.equal((await c('/admin/' + p, { name: 'Pat Doe', email: 'pat@example.com', id: 1 })).status, 401);
+    assert.equal((await sam('/admin/' + p, { name: 'Pat Doe', email: 'pat@example.com', id: 1 })).status, 403);
+  }
+  assert.equal((await lee('/admin/add', { name: 'Sam Again', email: 'SAM@example.com' })).status, 409);
+  const n = s.mails.length;
+  assert.deepEqual((await c('/forgot', { email: 'stranger@example.com' })).body, { ok: true });
+  assert.equal(s.mails.length, n);
+});
+
+test('invitations can be sent again or withdrawn', async t => {
+  const { s, client, join, lee } = await setup(t);
+  const token = () => s.mails.at(-1).button.url.split('/set/')[1], c = client();
+  s.fail = true;
+  assert.equal((await lee('/admin/add', { name: 'Pat', email: 'pat@exmaple.com' })).body.sent, false);
+  s.fail = false;
+  const pat = (await lee('/admin/members')).body.find(m => m.name === 'Pat');
+  await lee('/admin/invite', { id: pat.id });
+  const old = token();
+  await lee('/admin/invite', { id: pat.id });
+  assert.equal((await c('/token', { token: old })).status, 400);
+  assert.equal((await c('/token', { token: token() })).status, 200);
+  await lee('/book', { slots: [slot(8)], memberId: pat.id });
+  assert.equal((await lee('/admin/remove', { id: pat.id })).status, 200);
+  assert.equal((await c('/token', { token: token() })).status, 400);
+  const sam = await join('Sam', 'sam@example.com');
+  assert.equal((await lee('/admin/remove', { id: sam.id })).status, 400);
+});
+
+test('weekly repeats: every Tuesday 8 to 10', async t => {
+  const { s, join, lee } = await setup(t);
+  const a = await join('Ann', 'ann@example.com'), b = await join('Bob', 'bob@example.com');
+  await b('/book', { slots: [slot(21, '2027-01-26')] });
+  const want = { slots: [slot(20), slot(21)], repeatUntil: '2027-02-10' };
+  const no = await a('/book', want);
+  assert.equal(no.status, 409); assert.equal(no.body.free, 4);
+  assert.deepEqual(no.body.clashes, [{ date: '2027-01-26', hour: 21, name: 'Virtual golf', who: 'Bob' }]);
+  assert.equal((await a('/mine')).body.bookings.length, 0);
+  assert.equal((await a('/book', { ...want, skip: true })).status, 200);
+  assert.match(s.mails.at(-1).lines[1], /4 Tuesdays, 8 PM to 10 PM, from .*January 12.* to .*February 9/);
+  assert.match(s.mails.at(-1).lines[2], /January 26/);
+  let mine = (await a('/mine')).body.bookings;
+  assert.deepEqual(mine.map(x => x.date), ['2027-01-12', '2027-01-19', '2027-02-02', '2027-02-09']);
+  assert.equal(new Set(mine.map(x => x.series)).size, 1);
+  await a('/cancel', { ids: mine[0].ids }); // one week only
+  assert.equal((await a('/mine')).body.bookings.length, 3);
+  assert.equal((await b('/cancel-series', { id: mine[1].ids[0] })).status, 404);
+  assert.equal((await lee('/cancel-series', { id: mine[2].ids[0] })).status, 200); // from Feb 2 on
+  mine = (await a('/mine')).body.bookings;
+  assert.deepEqual(mine.map(x => x.date), ['2027-01-19']);
+  for (const repeatUntil of ['2027-01-13', '2029-01-01', 'soon']) assert.equal((await a('/book', { slots: [slot(5)], repeatUntil })).status, 400);
+});
+
+test('cancelling a series keeps a week that is too close', async t => {
+  const { s, join } = await setup(t);
+  const a = await join('Ann', 'ann@example.com');
+  await a('/book', { slots: [slot(20)], repeatUntil: '2027-01-26' });
+  s.now = new Date('2027-01-13T01:00:00Z'); // 7 PM, an hour before the first one
+  const [x] = (await a('/mine')).body.bookings;
+  assert.equal((await a('/cancel-series', { id: x.ids[0] })).status, 200);
+  assert.deepEqual((await a('/mine')).body.bookings.map(y => y.date), ['2027-01-12']);
 });
 
 test('password reset signs other devices out', async t => {
@@ -62,13 +120,13 @@ test('password reset signs other devices out', async t => {
 });
 
 test('only listed emails become administrators', async t => {
-  const { join } = await setup(t);
-  const lee = await join('Lee', 'lee@example.com'), sam = await join('Sam', 'sam@example.com');
+  const { join, lee } = await setup(t);
+  const sam = await join('Sam', 'sam@example.com');
   assert.equal((await lee('/me')).body.user.admin, true);
   for (const p of ['members', 'blocks', 'settings', 'usage', 'bookings.csv']) assert.equal((await sam('/admin/' + p)).status, 403, p);
-  assert.equal((await sam('/admin/member', { id: 2, field: 'admin', on: true })).status, 403);
-  assert.equal((await lee('/admin/member', { id: 1, field: 'admin', on: false })).status, 400);
-  assert.equal((await lee('/admin/member', { id: 2, field: 'admin', on: true })).status, 200);
+  assert.equal((await sam('/admin/member', { id: sam.id, field: 'admin', on: true })).status, 403);
+  assert.equal((await lee('/admin/member', { id: lee.id, field: 'admin', on: false })).status, 400);
+  assert.equal((await lee('/admin/member', { id: sam.id, field: 'admin', on: true })).status, 200);
   assert.equal((await sam('/me')).body.user.admin, true);
 });
 
@@ -94,8 +152,8 @@ test('past hours are refused but the current hour is fine', async t => {
 });
 
 test('cancelling: own bookings only, 2 hours notice, administrators any time', async t => {
-  const { s, join } = await setup(t);
-  const a = await join('Ann', 'ann@example.com'), b = await join('Bob', 'bob@example.com'), lee = await join('Lee', 'lee@example.com');
+  const { s, join, lee } = await setup(t);
+  const a = await join('Ann', 'ann@example.com'), b = await join('Bob', 'bob@example.com');
   await a('/book', { slots: [slot(14, '2027-01-10'), slot(15, '2027-01-10')] }); // 1.5h and 2.5h away
   const [x, y] = (await a('/day')).body.slots.map(z => z.id);
   assert.equal((await b('/cancel', { ids: [y] })).status, 404);
@@ -107,8 +165,8 @@ test('cancelling: own bookings only, 2 hours notice, administrators any time', a
 });
 
 test('instructions go only to people with a booking', async t => {
-  const { s, join } = await setup(t);
-  const a = await join('Ann', 'ann@example.com'), lee = await join('Lee', 'lee@example.com');
+  const { s, join, lee } = await setup(t);
+  const a = await join('Ann', 'ann@example.com');
   await lee('/admin/settings', { cutoff: 2, spaces: [{ id: 'golf', info: 'Side door' }, { id: 'gym', info: '' }] });
   assert.ok(!JSON.stringify([(await a('/day')).body, (await a('/mine')).body]).includes('Side door'));
   await a('/book', { slots: [slot(18), slot(19)] });
@@ -118,17 +176,17 @@ test('instructions go only to people with a booking', async t => {
 });
 
 test('administrators can book for a guest or member; members cannot', async t => {
-  const { join } = await setup(t);
-  const a = await join('Ann', 'ann@example.com'), lee = await join('Lee', 'lee@example.com');
+  const { join, lee } = await setup(t);
+  const a = await join('Ann', 'ann@example.com');
   assert.equal((await a('/book', { slots: [slot(8)], guest: 'Zed' })).status, 403);
   assert.equal((await lee('/book', { slots: [slot(8)], guest: 'Zed' })).status, 200);
-  assert.equal((await lee('/book', { slots: [slot(9)], memberId: 1 })).status, 200);
+  assert.equal((await lee('/book', { slots: [slot(9)], memberId: a.id })).status, 200);
   assert.deepEqual((await a('/day?date=2027-01-12')).body.slots.map(x => [x.who, x.mine]), [['Zed', false], ['Ann', true]]);
 });
 
 test('weekly blocks stop bookings, refuse clashes, and can be removed', async t => {
-  const { join } = await setup(t);
-  const a = await join('Ann', 'ann@example.com'), lee = await join('Lee', 'lee@example.com');
+  const { join, lee } = await setup(t);
+  const a = await join('Ann', 'ann@example.com');
   const block = { space: 'gym', first: '2027-01-12', last: '2027-02-02', hour: 18, endHour: 21, repeat: 'weekly', reason: 'Volleyball' };
   await a('/book', { slots: [slot(20, '2027-01-19', 'gym')] });
   const clash = await lee('/admin/block', block);
@@ -163,10 +221,10 @@ test('a booking stands even when email is down', async t => {
 });
 
 test('turning an account off signs them out and frees their time', async t => {
-  const { join } = await setup(t);
-  const a = await join('Ann', 'ann@example.com'), lee = await join('Lee', 'lee@example.com');
+  const { join, lee } = await setup(t);
+  const a = await join('Ann', 'ann@example.com');
   await a('/book', { slots: [slot(10)] });
-  await lee('/admin/member', { id: 1, field: 'disabled', on: true });
+  await lee('/admin/member', { id: a.id, field: 'disabled', on: true });
   assert.equal((await a('/day')).status, 401);
   assert.equal((await a('/login', { email: 'ann@example.com', password: 'correct horse' })).status, 403);
   assert.equal((await lee('/day?date=2027-01-12')).body.slots.length, 0);

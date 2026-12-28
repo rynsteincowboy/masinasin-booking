@@ -22,6 +22,7 @@ s ||= seed();
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* private browsing */ } };
 
 const need = (ok, error, status = 400) => { if (!ok) throw { status, error }; };
+const fresh = () => 'r' + s.next++;
 const clean = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 const user = id => s.users.find(u => u.id === id);
 const space = id => s.spaces.find(x => x.id === id);
@@ -31,12 +32,6 @@ const over = x => slotMs(x.date, x.hour) + H <= localNow().ms;
 
 const routes = {
   '/me': () => ({ user: user(s.me) || null }),
-  '/signup': b => {
-    const email = clean(b.email, 254).toLowerCase();
-    let u = s.users.find(x => x.email === email);
-    if (!u) s.users.push(u = { id: Math.max(...s.users.map(x => x.id)) + 1, email, name: clean(b.name, 60), admin: 0, disabled: 0, confirmed: 0 });
-    return link(u);
-  },
   '/forgot': b => { const u = s.users.find(x => x.email === clean(b.email, 254).toLowerCase()); return u ? link(u) : {}; },
   '/token': b => { const u = user(s.tokens[b.token]); need(u, 'This link has expired or was already used. Please ask for a new one.'); return { name: u.name, email: u.email, isNew: !u.confirmed }; },
   '/password': b => {
@@ -47,7 +42,7 @@ const routes = {
   },
   '/login': b => {
     const u = s.users.find(x => x.email === clean(b.email, 254).toLowerCase() && x.confirmed);
-    need(u, 'No demo account has that email. Create one, or use the buttons at the top.', 400);
+    need(u, 'No demo account has that email. Use the buttons at the top, or add a member as the admin.', 400);
     need(!u.disabled, 'This account has been turned off. Please contact an administrator.', 403);
     s.me = u.id; return {};
   },
@@ -56,21 +51,38 @@ const routes = {
   '/day': (b, me, q) => {
     const c = localNow(), date = q.get('date') || c.date;
     return { date, now: { date: c.date, hour: c.hour }, cutoff: s.cutoff, spaces: s.spaces.map(({ id, name }) => ({ id, name })),
-      slots: s.slots.filter(x => x.date === date).sort((a, z) => a.hour - z.hour).map(x => ({ id: x.id, space: x.space, hour: x.hour, kind: x.kind, who: who(x), mine: x.user_id === me.id })) };
+      slots: s.slots.filter(x => x.date === date).sort((a, z) => a.hour - z.hour).map(x => ({ id: x.id, space: x.space, hour: x.hour, kind: x.kind, who: who(x), mine: x.user_id === me.id, repeats: !!x.series_id })) };
   },
   '/book': (b, me) => {
     const guest = clean(b.guest, 60), uid = guest ? null : b.memberId || me.id;
-    for (const x of b.slots) {
-      need(!over(x), 'That hour has already passed.');
-      need(!taken(x.space, x.date, x.hour), `Sorry, ${space(x.space).name} at ${hourLabel(x.hour)} was just taken. Nothing was booked; please pick again.`, 409);
+    for (const x of b.slots) need(!over(x), 'That hour has already passed.');
+    const first = b.slots[0].date, last = b.repeatUntil || first, rows = [], clashes = [];
+    need(!b.repeatUntil || last >= addDays(first, 7), 'The last date needs to be at least a week later.');
+    need(last <= addDays(first, 366), 'Bookings can repeat for up to one year.');
+    const series = new Map((b.repeatUntil ? toRanges(b.slots.map((x, id) => ({ ...x, id }))) : []).flatMap(r => { const id = fresh(); return r.ids.map(i => [i, id]); }));
+    let free = 0;
+    for (let n = 0; addDays(first, n) <= last; n += 7) {
+      const week = b.slots.map((x, i) => ({ space: x.space, date: addDays(x.date, n), hour: x.hour, kind: 'booking', user_id: uid, label: guest || null, series_id: series.get(i) || null }));
+      const hit = week.map(x => taken(x.space, x.date, x.hour)).find(Boolean);
+      if (hit) clashes.push({ date: hit.date, hour: hit.hour, name: space(hit.space).name, who: who(hit) }); else { free++; rows.push(...week); }
     }
-    for (const x of b.slots) s.slots.push({ id: s.next++, space: x.space, date: x.date, hour: x.hour, kind: 'booking', user_id: uid, label: guest || null });
+    if (clashes.length && !b.repeatUntil) need(false, `Sorry, ${clashes[0].name} at ${hourLabel(clashes[0].hour)} was just taken. Nothing was booked; please pick again.`, 409);
+    need(free, 'Every one of those dates is already taken. Nothing was booked.', 409);
+    if (clashes.length && !b.skip) throw { status: 409, error: 'Some of those dates are already taken. Nothing was booked.', extra: { clashes, free } };
+    for (const x of rows) s.slots.push({ ...x, id: s.next++ });
     return {};
   },
   '/mine': (b, me) => ({ cutoff: s.cutoff, bookings: toRanges(s.slots.filter(x => x.user_id === me.id && !over(x))).map(r => {
     const { name, info } = space(r.space);
     return { ...r, name, info, canCancel: !!me.admin || r.startMs - localNow().ms >= s.cutoff * H };
   }) }),
+  '/cancel-series': (b, me) => {
+    const first = s.slots.find(x => x.id === b.id);
+    need(first?.series_id && (me.admin || first.user_id === me.id), 'That booking no longer exists.', 404);
+    s.slots = s.slots.filter(x => x.series_id !== first.series_id || x.date < first.date
+      || (me.admin ? over(x) : slotMs(x.date, x.hour) - localNow().ms < s.cutoff * H));
+    return {};
+  },
   '/cancel': (b, me) => {
     for (const id of b.ids) {
       const x = s.slots.find(y => y.id === id);
@@ -80,6 +92,15 @@ const routes = {
     s.slots = s.slots.filter(x => !b.ids.includes(x.id)); return {};
   },
   '/admin/members': () => [...s.users].sort((a, b) => a.name.localeCompare(b.name)),
+  '/admin/add': b => {
+    const email = clean(b.email, 254).toLowerCase(), name = clean(b.name, 60);
+    need(name.length > 1, 'Please enter their name.');
+    need(!s.users.some(u => u.email === email), 'There is already an account with that email address.', 409);
+    const u = { id: Math.max(...s.users.map(x => x.id)) + 1, email, name, admin: 0, disabled: 0, confirmed: 0 };
+    s.users.push(u); link(u); return { sent: true };
+  },
+  '/admin/invite': b => { link(user(b.id)); return { sent: true }; },
+  '/admin/remove': b => { s.users = s.users.filter(u => u.id !== b.id); s.slots = s.slots.filter(x => x.user_id !== b.id); s.tokens = {}; mail = null; return {}; },
   '/admin/member': b => {
     const u = user(b.id); u[b.field] = b.on ? 1 : 0;
     if (b.field === 'disabled' && b.on) s.slots = s.slots.filter(x => x.user_id !== u.id || slotMs(x.date, x.hour) <= localNow().ms);
@@ -118,7 +139,7 @@ function link(u) {
 }
 
 window.demoFetch = async (url, opts) => {
-  const u = new URL(url, 'https://demo'), path = u.pathname.slice(4), open = ['/me', '/signup', '/forgot', '/token', '/password', '/login', '/logout'];
+  const u = new URL(url, 'https://demo'), path = u.pathname.slice(4), open = ['/me', '/forgot', '/token', '/password', '/login', '/logout'];
   const reply = (status, data) => ({ ok: status < 400, status, json: async () => structuredClone(data) });
   try {
     const me = user(s.me);
@@ -129,7 +150,7 @@ window.demoFetch = async (url, opts) => {
     return reply(200, out);
   } catch (e) {
     if (!e.status) { console.error(e); return reply(500, {}); }
-    return reply(e.status, { error: e.error });
+    return reply(e.status, { ...e.extra, error: e.error });
   }
 };
 
@@ -150,7 +171,7 @@ function drawBanner() {
   box.append(p, btn('Try as member', 2), btn('Try as admin', 1), btn('Start over'));
   if (mail) {
     const m = document.createElement('p'), a = document.createElement('a');
-    m.className = 'mail'; a.href = mail; a.textContent = 'Open the pretend email link';
+    m.className = 'mail'; a.href = mail; a.textContent = `Open the pretend email to ${user(Object.values(s.tokens)[0])?.name}`;
     m.append('The demo doesn\'t send email. ', a);
     box.append(m);
   }
