@@ -1,0 +1,409 @@
+import express from 'express';
+import { randomBytes, randomUUID, createHash, scrypt, timingSafeEqual } from 'node:crypto';
+import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
+import { localNow, slotMs, addDays, validDate, toRanges, rangeLabel, hourLabel, dateLabel } from './time.js';
+
+const scryptAsync = promisify(scrypt);
+const DAY = 864e5;
+const SESSION_DAYS = 90;
+const sha = s => createHash('sha256').update(s).digest('hex');
+const newToken = () => randomBytes(32).toString('base64url');
+
+async function hashPassword(pw) {
+  const salt = randomBytes(16);
+  return `${salt.toString('hex')}:${(await scryptAsync(pw, salt, 64)).toString('hex')}`;
+}
+async function checkPassword(pw, stored) {
+  // Do the same work when there is no account, so timing doesn't reveal who is registered.
+  const [salt, key] = (stored || `${'0'.repeat(32)}:${'0'.repeat(128)}`).split(':').map(x => Buffer.from(x, 'hex'));
+  const ok = timingSafeEqual(await scryptAsync(pw, salt, 64), key);
+  return ok && !!stored;
+}
+
+class Oops extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+const need = (ok, msg, status = 400) => { if (!ok) throw new Oops(status, msg); };
+const text = (v, max) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
+const isHour = h => Number.isInteger(h) && h >= 0 && h <= 23;
+
+export function createApp({ db, send, baseUrl, adminEmails = [], now = () => new Date() }) {
+  const q = sql => db.prepare(sql);
+  const clock = () => localNow(now());
+  const secure = baseUrl.startsWith('https:');
+  const COOKIE = secure ? '__Host-session' : 'session';
+  const admins = adminEmails.map(e => e.trim().toLowerCase()).filter(Boolean);
+  const spaceName = id => q('SELECT name FROM spaces WHERE id=?').get(id)?.name;
+  const cutoff = () => +q("SELECT value FROM settings WHERE key='cutoff'").get().value;
+  // Booking changes must stand even if the mail service is down, so failures are logged, not thrown.
+  const mail = m => send(m).catch(e => console.error('Email failed:', m.subject, '-', e.message));
+
+  // If nobody is an administrator yet, promote confirmed members named in ADMIN_EMAILS.
+  if (!q('SELECT 1 FROM users WHERE admin=1').get())
+    for (const e of admins) q('UPDATE users SET admin=1 WHERE email=? AND pw IS NOT NULL').run(e);
+
+  const hits = new Map();
+  function limit(key, max, minutes) {
+    const t = Date.now();
+    if (hits.size > 5000) for (const [k, v] of hits) if (v.until < t) hits.delete(k);
+    let h = hits.get(key);
+    if (!h || h.until < t) hits.set(key, h = { n: 0, until: t + minutes * 60e3 });
+    need(++h.n <= max, 'Too many tries. Please wait a few minutes and try again.', 429);
+  }
+
+  const app = express();
+  app.disable('x-powered-by');
+  app.use((req, res, next) => {
+    res.set({
+      'Content-Security-Policy': "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+      'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+    });
+    if (secure) res.set('Strict-Transport-Security', 'max-age=31536000');
+    next();
+  });
+  app.get('/healthz', (req, res) => { q('SELECT 1').get(); res.send('ok'); });
+  app.use(express.static(fileURLToPath(new URL('../public', import.meta.url))));
+
+  const api = express.Router();
+  app.use('/api', api);
+  api.use(express.json({ limit: '50kb' }), (req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    if (req.method !== 'GET') {
+      need(req.is('json') && req.body, 'Bad request');
+      // Only accept changes that come from our own pages.
+      need(!req.headers.origin || req.headers.origin === new URL(baseUrl).origin, 'Wrong site address', 403);
+    }
+    // Fly.io sets this header itself; anywhere else it could be forged, so it is ignored.
+    req.client_ip = (process.env.FLY_APP_NAME && req.get('fly-client-ip')) || req.socket.remoteAddress;
+    const raw = (req.headers.cookie || '').split('; ').find(c => c.startsWith(COOKIE + '='))?.slice(COOKIE.length + 1);
+    if (raw) {
+      req.session = sha(raw);
+      req.user = q(`SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id
+        WHERE s.hash=? AND s.expires>? AND u.disabled=0`).get(req.session, Date.now());
+    }
+    next();
+  });
+
+  const member = (req, res, next) => { need(req.user, 'Please sign in.', 401); next(); };
+  const admin = (req, res, next) => {
+    need(req.user, 'Please sign in.', 401); need(req.user.admin, 'Administrators only.', 403); next();
+  };
+  const cookieOpts = { httpOnly: true, sameSite: 'lax', secure, path: '/' };
+  function signIn(res, userId) {
+    const t = newToken();
+    q('INSERT INTO sessions VALUES (?,?,?)').run(sha(t), userId, Date.now() + SESSION_DAYS * DAY);
+    res.cookie(COOKIE, t, { ...cookieOpts, maxAge: SESSION_DAYS * DAY });
+  }
+  const publicUser = u => u && { id: u.id, name: u.name, email: u.email, admin: !!u.admin };
+
+  // ---- Accounts ----
+  // Whoever can open the emailed link chooses the password, so nobody can set up
+  // (or take over) an account for an address that isn't theirs.
+  function emailLink(user, subject, line, label) {
+    const t = newToken();
+    q('DELETE FROM tokens WHERE user_id=? OR expires<?').run(user.id, Date.now());
+    q('INSERT INTO tokens VALUES (?,?,?)').run(sha(t), user.id, Date.now() + DAY);
+    return send({ to: user.email, subject, lines: [line, 'This link works for 24 hours. If you didn\'t ask for it, you can ignore this email.'],
+      button: { label, url: `${baseUrl}/#/set/${t}` } });
+  }
+  const cleanEmail = v => {
+    const e = text(v, 254).toLowerCase();
+    need(/^[^\s@<>,;:"]+@[^\s@<>,;:"]+\.[^\s@<>,;:"]+$/.test(e), 'Please enter a valid email address.');
+    return e;
+  };
+  async function trySend(p) {
+    try { await p; } catch (e) {
+      console.error('Email failed:', e.message);
+      throw new Oops(502, 'We couldn\'t send the email just now. Please try again in a few minutes.');
+    }
+  }
+
+  api.get('/me', (req, res) => res.json({ user: publicUser(req.user) || null }));
+
+  api.post('/signup', async (req, res) => {
+    const email = cleanEmail(req.body.email), name = text(req.body.name, 60);
+    need(name.length >= 2, 'Please enter your name.');
+    limit('mail-ip:' + req.client_ip, 20, 60); limit('mail:' + email, 4, 60);
+    let u = q('SELECT * FROM users WHERE email=?').get(email);
+    if (u?.pw) {
+      if (!u.disabled) await trySend(emailLink(u, 'You already have a Masinasin booking account',
+        'Someone asked to sign up with this email address, but you already have an account. You can sign in as usual, or use this link to choose a new password.', 'Choose a new password'));
+    } else {
+      if (u) q('UPDATE users SET name=? WHERE id=?').run(name, u.id);
+      else u = q('INSERT INTO users (email,name) VALUES (?,?) RETURNING *').get(email, name);
+      if (!u.disabled) await trySend(emailLink(u, 'Confirm your email for Masinasin bookings',
+        'Thanks for signing up to book virtual golf and the gym. Confirm your email address and choose a password to get started.', 'Confirm my email'));
+    }
+    res.json({ ok: true });
+  });
+
+  api.post('/forgot', async (req, res) => {
+    const email = cleanEmail(req.body.email);
+    limit('mail-ip:' + req.client_ip, 20, 60); limit('mail:' + email, 4, 60);
+    const u = q('SELECT * FROM users WHERE email=? AND disabled=0').get(email);
+    if (u) await trySend(emailLink(u, 'Choose a new password for Masinasin bookings',
+      'Use this link to choose a new password.', 'Choose a password'));
+    res.json({ ok: true });
+  });
+
+  const byToken = t => {
+    const u = q(`SELECT u.* FROM tokens t JOIN users u ON u.id=t.user_id WHERE t.hash=? AND t.expires>? AND u.disabled=0`)
+      .get(sha(String(t)), Date.now());
+    need(u, 'This link has expired or was already used. Please ask for a new one.');
+    return u;
+  };
+  api.post('/token', (req, res) => {
+    const u = byToken(req.body.token);
+    res.json({ name: u.name, email: u.email, isNew: !u.pw });
+  });
+  const goodPassword = p => need(typeof p === 'string' && p.length >= 8 && p.length <= 200, 'Your password needs at least 8 characters.');
+
+  api.post('/password', async (req, res) => {
+    goodPassword(req.body.password);
+    byToken(req.body.token);
+    const pw = await hashPassword(req.body.password);
+    const u = db.tx(() => {
+      const u = byToken(req.body.token); // check again: the link may have been used while hashing
+      const makeAdmin = !u.pw && admins.includes(u.email.toLowerCase()) ? 1 : u.admin;
+      q('UPDATE users SET pw=?, admin=?, name=? WHERE id=?')
+        .run(pw, makeAdmin, (!u.pw && text(req.body.name, 60)) || u.name, u.id);
+      q('DELETE FROM tokens WHERE user_id=?').run(u.id);
+      q('DELETE FROM sessions WHERE user_id=?').run(u.id);
+      return u;
+    });
+    signIn(res, u.id);
+    res.json({ ok: true });
+  });
+
+  api.post('/login', async (req, res) => {
+    const email = text(req.body.email, 254).toLowerCase();
+    limit('login-ip:' + req.client_ip, 60, 15); limit(`login:${req.client_ip}:${email}`, 10, 15);
+    need(typeof req.body.password === 'string' && req.body.password.length <= 200, 'Please enter your password.');
+    const u = q('SELECT * FROM users WHERE email=?').get(email);
+    const ok = await checkPassword(req.body.password, u?.pw);
+    need(ok, 'That email and password don\'t match. If you just signed up, check your email for the confirmation link first.', 401);
+    need(!u.disabled, 'This account has been turned off. Please contact an administrator.', 403);
+    q('DELETE FROM sessions WHERE expires<?').run(Date.now());
+    signIn(res, u.id);
+    res.json({ ok: true });
+  });
+
+  api.post('/logout', (req, res) => {
+    if (req.session) q('DELETE FROM sessions WHERE hash=?').run(req.session);
+    res.clearCookie(COOKIE, cookieOpts).json({ ok: true });
+  });
+
+  api.post('/account', member, async (req, res) => {
+    const name = text(req.body.name, 60);
+    need(name.length >= 2, 'Please enter your name.');
+    let pw = req.user.pw;
+    if (req.body.password) {
+      goodPassword(req.body.password);
+      limit('pw:' + req.user.id, 10, 15);
+      need(await checkPassword(String(req.body.current || ''), pw), 'Your current password isn\'t right.');
+      pw = await hashPassword(req.body.password);
+      q('DELETE FROM sessions WHERE user_id=? AND hash<>?').run(req.user.id, req.session);
+    }
+    q('UPDATE users SET name=?, pw=? WHERE id=?').run(name, pw, req.user.id);
+    res.json({ ok: true });
+  });
+
+  // ---- Bookings ----
+  const SLOT = `SELECT s.*, u.name AS user_name, u.email AS user_email FROM slots s LEFT JOIN users u ON u.id=s.user_id`;
+  const who = s => s.user_name || s.label;
+
+  api.get('/day', member, (req, res) => {
+    const c = clock(), date = req.query.date || c.date;
+    need(validDate(date), 'Bad date');
+    res.json({
+      date, now: { date: c.date, hour: c.hour }, cutoff: cutoff(),
+      spaces: q('SELECT id,name FROM spaces ORDER BY id').all(),
+      slots: q(`${SLOT} WHERE s.date=? ORDER BY s.hour`).all(date).map(s => ({
+        id: s.id, space: s.space, hour: s.hour, kind: s.kind, who: who(s), mine: s.user_id === req.user.id,
+      })),
+    });
+  });
+
+  api.post('/book', member, (req, res) => {
+    const { slots, memberId, guest } = req.body, c = clock();
+    need(Array.isArray(slots) && slots.length > 0 && slots.length <= 48, 'Pick at least one hour.');
+    let user = req.user, label = null;
+    if (memberId || guest) {
+      need(req.user.admin, 'Only administrators can book for someone else.', 403);
+      if (memberId) {
+        user = q('SELECT * FROM users WHERE id=? AND disabled=0 AND pw IS NOT NULL').get(Number(memberId));
+        need(user, 'Member not found.');
+      } else { user = null; label = text(guest, 60); need(label, 'Please enter a name.'); }
+    }
+    for (const s of slots) {
+      need(s && spaceName(String(s.space)) && validDate(s.date) && isHour(s.hour), 'Bad booking');
+      // The hour in progress can still be booked, for people who turn up and find it free.
+      need(slotMs(s.date, s.hour) + 36e5 > c.ms, 'That hour has already passed.');
+    }
+    const made = db.tx(() => slots.map(s => {
+      const soon = slotMs(s.date, s.hour) - c.ms <= DAY ? 1 : 0; // booked under a day ahead: no reminder needed
+      const row = q(`INSERT INTO slots (space,date,hour,kind,user_id,label,reminded) VALUES (?,?,?,'booking',?,?,?)
+        ON CONFLICT DO NOTHING RETURNING *`).get(s.space, s.date, s.hour, user?.id ?? null, label, soon);
+      need(row, `Sorry, ${spaceName(s.space)} at ${hourLabel(s.hour)} was just taken. Nothing was booked; please pick again.`, 409);
+      return row;
+    }));
+    if (user) mail({ to: user.email, subject: 'Your Masinasin booking is confirmed',
+      lines: ['You\'re booked:', ...bookingLines(toRanges(made)), cancelLine()], button: myBookings });
+    res.json({ ok: true });
+  });
+
+  const myBookings = { label: 'See my bookings', url: `${baseUrl}/#/mine` };
+  const cancelLine = () => { const n = cutoff(); return `Plans changed? Please cancel ${n ? `at least ${n} hour${n === 1 ? '' : 's'} ahead ` : ''}so someone else can use the time.`; };
+  const bookingLines = ranges => ranges.map(r => {
+    const s = q('SELECT * FROM spaces WHERE id=?').get(r.space);
+    return [`${s.name}: ${rangeLabel(r)}`, s.code && `Door code: ${s.code}`, s.info].filter(Boolean).join('\n');
+  });
+
+  api.get('/mine', member, (req, res) => {
+    const c = clock(), n = cutoff();
+    const rows = q(`SELECT * FROM slots WHERE user_id=? AND date>=?`).all(req.user.id, addDays(c.date, -1))
+      .filter(s => slotMs(s.date, s.hour) + 36e5 > c.ms);
+    res.json({ cutoff: n, bookings: toRanges(rows).map(r => {
+      const s = q('SELECT * FROM spaces WHERE id=?').get(r.space);
+      return { ids: r.ids, date: r.date, hour: r.hour, endHour: r.endHour, hours: r.hours, name: s.name, code: s.code, info: s.info,
+        canCancel: !!req.user.admin || r.startMs - c.ms >= n * 36e5 };
+    }) });
+  });
+
+  api.post('/cancel', member, (req, res) => {
+    const ids = req.body.ids, c = clock(), n = cutoff();
+    need(Array.isArray(ids) && ids.length && ids.length <= 500 && ids.every(Number.isInteger), 'Bad request');
+    const gone = db.tx(() => ids.map(id => {
+      const s = q(`${SLOT} WHERE s.id=?`).get(id);
+      need(s && (req.user.admin || s.user_id === req.user.id), 'That booking no longer exists.', 404);
+      const start = slotMs(s.date, s.hour);
+      need(start + 36e5 > c.ms, 'That booking is already over.');
+      need(req.user.admin || start - c.ms >= n * 36e5,
+        `Bookings can be cancelled up to ${n} hour${n === 1 ? '' : 's'} before they start. Please contact an administrator.`, 403);
+      q('DELETE FROM slots WHERE id=?').run(id);
+      return s;
+    }));
+    const byUser = Map.groupBy(gone.filter(s => s.user_email), s => s.user_id);
+    for (const [uid, rows] of byUser) mail({ to: rows[0].user_email, subject: 'Your Masinasin booking was cancelled',
+      lines: [uid === req.user.id ? 'You cancelled:' : 'An administrator cancelled your booking:',
+        ...toRanges(rows).map(r => `${spaceName(r.space)}: ${rangeLabel(r)}`)] });
+    res.json({ ok: true });
+  });
+
+  // ---- Administration ----
+  api.get('/admin/members', admin, (req, res) => res.json(
+    q(`SELECT id,name,email,admin,disabled,pw IS NOT NULL AS confirmed,created FROM users ORDER BY name COLLATE NOCASE`).all()));
+
+  api.post('/admin/member', admin, (req, res) => {
+    const { id, field, on } = req.body;
+    need(['admin', 'disabled'].includes(field) && Number.isInteger(id), 'Bad request');
+    need(id !== req.user.id, 'You can\'t change your own access. Ask another administrator.');
+    const u = q('SELECT * FROM users WHERE id=?').get(id);
+    need(u, 'Member not found.', 404);
+    need(field !== 'admin' || !on || u.pw, 'They need to confirm their email first.');
+    db.tx(() => {
+      q(`UPDATE users SET ${field}=? WHERE id=?`).run(on ? 1 : 0, id);
+      if (field === 'disabled' && on) {
+        const c = clock();
+        q('DELETE FROM sessions WHERE user_id=?').run(id);
+        q('DELETE FROM slots WHERE user_id=? AND (date>? OR (date=? AND hour>?))').run(id, c.date, c.date, c.hour);
+      }
+    });
+    res.json({ ok: true });
+  });
+
+  api.get('/admin/blocks', admin, (req, res) => {
+    const rows = q(`SELECT block_id, space, label, MIN(date) AS first, MAX(date) AS last, MIN(hour) AS hour, MAX(hour)+1 AS endHour,
+      COUNT(DISTINCT date) AS days FROM slots WHERE kind='block' AND date>=? GROUP BY block_id, space ORDER BY first, hour`).all(clock().date);
+    res.json(rows.map(r => ({ ...r, name: spaceName(r.space) })));
+  });
+
+  api.post('/admin/block', admin, (req, res) => {
+    const { space, first, last, hour, endHour, repeat } = req.body, reason = text(req.body.reason, 60), c = clock();
+    need(spaceName(String(space)) && validDate(first) && validDate(last) && isHour(hour) && Number.isInteger(endHour), 'Please fill in every field.');
+    need(endHour > hour && endHour <= 24, 'The end time must be after the start time.');
+    need(last >= first, 'The last day can\'t be before the first day.');
+    need(last <= addDays(first, 366), 'A block can cover up to one year.');
+    need(slotMs(last, endHour) > c.ms, 'That time has already passed.');
+    need(reason, 'Please say what the time is for.');
+    const step = repeat === 'weekly' ? 7 : 1, blockId = randomUUID();
+    db.tx(() => {
+      const clashes = [];
+      for (let d = first; d <= last; d = addDays(d, step)) for (let h = hour; h < endHour; h++) {
+        if (slotMs(d, h) + 36e5 <= c.ms) continue;
+        const ok = q(`INSERT INTO slots (space,date,hour,kind,label,block_id) VALUES (?,?,?,'block',?,?)
+          ON CONFLICT DO NOTHING RETURNING id`).get(space, d, h, reason, blockId);
+        if (!ok) clashes.push({ d, h, name: who(q(`${SLOT} WHERE s.space=? AND s.date=? AND s.hour=?`).get(space, d, h)) });
+      }
+      need(!clashes.length, `Nothing was blocked, because some of that time is taken: ${clashes.slice(0, 5)
+        .map(x => `${dateLabel(x.d)} at ${hourLabel(x.h)} (${x.name})`).join('; ')}${clashes.length > 5 ? `; and ${clashes.length - 5} more` : ''}.`, 409);
+    });
+    res.json({ ok: true });
+  });
+
+  api.post('/admin/unblock', admin, (req, res) => {
+    const c = clock();
+    q(`DELETE FROM slots WHERE kind='block' AND block_id=? AND (date>? OR (date=? AND hour>=?))`)
+      .run(String(req.body.id), c.date, c.date, c.hour);
+    res.json({ ok: true });
+  });
+
+  api.get('/admin/settings', admin, (req, res) => res.json({ cutoff: cutoff(), spaces: q('SELECT * FROM spaces ORDER BY id').all() }));
+  api.post('/admin/settings', admin, (req, res) => {
+    const n = req.body.cutoff;
+    need(Number.isInteger(n) && n >= 0 && n <= 168, 'The cancellation notice must be between 0 and 168 hours.');
+    need(Array.isArray(req.body.spaces), 'Bad request');
+    db.tx(() => {
+      q("UPDATE settings SET value=? WHERE key='cutoff'").run(String(n));
+      for (const s of req.body.spaces)
+        q('UPDATE spaces SET code=?, info=? WHERE id=?').run(text(s.code, 40), text(s.info, 500), String(s.id));
+    });
+    res.json({ ok: true });
+  });
+
+  api.get('/admin/usage', admin, (req, res) => res.json(q(`SELECT substr(date,1,7) AS month,
+    SUM(space='golf') AS golf, SUM(space='gym') AS gym, COUNT(DISTINCT COALESCE(CAST(user_id AS TEXT), label)) AS people
+    FROM slots WHERE kind='booking' GROUP BY month ORDER BY month DESC LIMIT 24`).all()));
+
+  api.get('/admin/bookings.csv', admin, (req, res) => {
+    // A leading ' stops a spreadsheet from running a name like "=1+1" as a formula.
+    const cell = v => `"${String(v ?? '').replace(/^([=+\-@\t])/, "'$1").replace(/"/g, '""')}"`;
+    const rows = q(`${SLOT} ORDER BY s.date, s.hour, s.space`).all();
+    res.type('text/csv').attachment('masinasin-bookings.csv').send('\ufeff' + [
+      ['Date', 'Start', 'Space', 'Type', 'Name', 'Email'],
+      ...rows.map(s => [s.date, hourLabel(s.hour), spaceName(s.space), s.kind, who(s), s.user_email]),
+    ].map(r => r.map(cell).join(',')).join('\r\n'));
+  });
+
+  api.use((req, res) => res.status(404).json({ error: 'Not found' }));
+  app.use((err, req, res, next) => {
+    const status = err.status || 500;
+    if (status >= 500 && !(err instanceof Oops)) console.error(err);
+    res.status(status).json({ error: err instanceof Oops ? err.message : 'Something went wrong. Please try again.' });
+  });
+
+  /** Emails everyone whose booking starts within a day. Safe to call as often as you like. */
+  let busy = false;
+  async function sendReminders() {
+    if (busy) return;
+    busy = true;
+    try {
+      const c = clock();
+      const due = q(`${SLOT} WHERE s.kind='booking' AND s.reminded=0 AND s.user_id IS NOT NULL AND s.date BETWEEN ? AND ?`)
+        .all(c.date, addDays(c.date, 1)).filter(s => { const d = slotMs(s.date, s.hour) - c.ms; return d > 0 && d <= DAY; });
+      for (const first of due) {
+        if (first.done) continue;
+        // Include the rest of a back-to-back booking, so a two-hour visit gets one email.
+        const all = q(`SELECT * FROM slots WHERE user_id=? AND reminded=0 AND date BETWEEN ? AND ?`)
+          .all(first.user_id, c.date, addDays(c.date, 2));
+        const ranges = toRanges(all).filter(r => r.startMs > c.ms && r.startMs - c.ms <= DAY);
+        try {
+          if (ranges.length) await send({ to: first.user_email, subject: 'Reminder: your Masinasin booking',
+            lines: ['Your booking is coming up:', ...bookingLines(ranges), cancelLine()], button: myBookings });
+          for (const id of ranges.flatMap(r => r.ids)) q('UPDATE slots SET reminded=1 WHERE id=?').run(id);
+        } catch (e) { console.error('Reminder failed, will retry:', e.message); }
+        for (const s of due) if (s.user_id === first.user_id) s.done = true;
+      }
+    } finally { busy = false; }
+  }
+  return { app, sendReminders };
+}

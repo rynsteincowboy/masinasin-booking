@@ -1,0 +1,27 @@
+app = "masinasin-booking"
+primary_region = "ord"
+
+[env]
+  BASE_URL = "https://masinasin-booking.fly.dev"
+
+[mounts]
+  source = "data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # Stays on so reminder emails go out. Run exactly one machine: the database lives on its disk.
+  auto_stop_machines = "off"
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/healthz"
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "10s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

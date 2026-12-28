@@ -1,0 +1,371 @@
+// ---- Small helpers ----
+/** Build an element. Text always goes in as text, never as HTML, so names can't inject anything. */
+function h(tag, props = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'value') el.value = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  el.append(...kids.flat(9).filter(k => k != null && k !== false));
+  return el;
+}
+const $ = id => document.getElementById(id);
+const hour = n => `${n % 12 || 12} ${n % 24 < 12 ? 'AM' : 'PM'}`;
+const asDate = d => new Date(d + 'T00:00:00Z');
+const fmtDate = (d, o = { weekday: 'long', month: 'long', day: 'numeric' }) => asDate(d).toLocaleDateString('en-CA', { timeZone: 'UTC', ...o });
+const addDays = (d, n) => new Date(+asDate(d) + n * 864e5).toISOString().slice(0, 10);
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+let me = null;
+async function api(path, body) {
+  let r;
+  try {
+    r = await (window.demoFetch || fetch)('/api' + path, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : undefined);
+  } catch { throw new Error('No connection. Please check your internet and try again.'); }
+  const data = await r.json().catch(() => ({}));
+  if (r.status === 401 && me) { me = null; location.hash = '#/login'; route(); }
+  if (!r.ok) throw Object.assign(new Error(data.error || 'Something went wrong. Please try again.'), { status: r.status });
+  return data;
+}
+let toastTimer;
+function toast(msg) {
+  $('toast').textContent = msg;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('toast').textContent = ''; }, 6000);
+}
+/** Runs an action with its button disabled, and shows any problem. */
+async function act(btn, fn) {
+  btn.disabled = true;
+  try { await fn(); } catch (e) { toast(e.message); } finally { btn.disabled = false; }
+}
+function ask(title, lines, yes, { danger = true, no = 'Go back' } = {}) {
+  return new Promise(done => {
+    const d = h('dialog', { 'aria-labelledby': 'dlg', onclose: () => { d.remove(); done(d.returnValue === 'yes'); } },
+      h('div', { class: 'stack' }, h('h2', { id: 'dlg' }, title), lines.map(l => (typeof l === 'string' ? h('p', {}, l) : l))),
+      h('div', { class: 'acts' },
+        yes && h('button', { class: 'btn' + (danger ? ' danger' : ''), onclick: () => d.close('yes') }, yes),
+        h('button', { class: 'btn plain', onclick: () => d.close('') }, yes ? no : 'Close')));
+    document.body.append(d);
+    d.showModal();
+  });
+}
+const field = (label, input, note) => h('label', { class: 'field' }, label, input, note && h('small', {}, note));
+const input = (name, props = {}) => h('input', { name, required: true, ...props });
+function form(kids, submitLabel, onsubmit) {
+  const err = h('p', { class: 'err', role: 'alert' }), btn = h('button', { class: 'btn' }, submitLabel);
+  return h('form', { onsubmit: async e => {
+    e.preventDefault(); err.textContent = ''; btn.disabled = true;
+    try { await onsubmit(Object.fromEntries(new FormData(e.target)), e.target); }
+    catch (x) { err.textContent = x.message; } finally { btn.disabled = false; }
+  } }, kids, err, btn);
+}
+
+// ---- Signing in ----
+function gate(title, ...kids) {
+  return h('div', { class: 'gate stack' },
+    h('img', { class: 'logo', src: 'logo.svg', alt: 'Masinasin Golf, with a 1953-4 champions basketball', width: 260, height: 260 }),
+    h('h1', {}, 'Masinasin Community Center'),
+    h('div', { class: 'panel stack' }, h('h2', {}, title), kids));
+}
+const emailField = () => field('Email', input('email', { type: 'email', autocomplete: 'email', inputmode: 'email' }));
+const swap = node => { $('main').replaceChildren(node); $('main').focus(); };
+const sent = email => swap(gate('Check your email',
+  h('p', {}, `We've sent a link to ${email}. Open it to choose your password.`),
+  h('p', { class: 'muted' }, 'Nothing after a few minutes? Look in your junk folder, or try again.'),
+  h('a', { href: '#/login' }, 'Back to sign in')));
+
+const pages = {
+  login: () => gate('Sign in to book golf or the gym',
+    form([emailField(), field('Password', input('password', { type: 'password', autocomplete: 'current-password' }))], 'Sign in',
+      async v => { await api('/login', v); await start('#/book'); }),
+    h('p', {}, h('a', { href: '#/forgot' }, 'Forgot your password?')),
+    h('p', {}, 'New here? ', h('a', { href: '#/signup' }, 'Create an account'))),
+
+  signup: () => gate('Create an account',
+    form([field('Your name', input('name', { autocomplete: 'name', maxlength: 60 }), 'Other members see this on the schedule.'), emailField()], 'Email me a link',
+      async v => { await api('/signup', v); sent(v.email); }),
+    h('p', {}, 'Already have an account? ', h('a', { href: '#/login' }, 'Sign in'))),
+
+  forgot: () => gate('Choose a new password',
+    form([emailField()], 'Email me a link', async v => { await api('/forgot', v); sent(v.email); }),
+    h('a', { href: '#/login' }, 'Back to sign in')),
+
+  async set(token) {
+    let t;
+    try { t = await api('/token', { token }); }
+    catch (e) { return gate('That link didn\'t work', h('p', {}, e.message), h('a', { class: 'btn', href: '#/forgot' }, 'Get a new link'), h('a', { href: '#/signup' }, 'Create an account')); }
+    return gate(t.isNew ? 'Finish setting up' : 'Choose a new password',
+      form([
+        h('input', { type: 'hidden', name: 'username', autocomplete: 'username', value: t.email }),
+        t.isNew && field('Your name', input('name', { value: t.name, autocomplete: 'name', maxlength: 60 }), 'Other members see this on the schedule.'),
+        field('Password', input('password', { type: 'password', autocomplete: 'new-password', minlength: 8 }), 'At least 8 characters.'),
+      ], t.isNew ? 'Create my account' : 'Save password',
+      async v => { await api('/password', { token, name: v.name, password: v.password }); await start('#/book'); }));
+  },
+
+  // ---- Schedule ----
+  async book() {
+    const root = h('div');
+    await loadDay(view.date);
+    view.root = root;
+    drawDay();
+    return root;
+  },
+
+  async mine() {
+    const { bookings, cutoff } = await api('/mine');
+    return h('div', { class: 'stack' }, h('h1', {}, 'My bookings'),
+      bookings.length ? h('div', { class: 'panel' }, bookings.map(b => h('div', { class: 'item' },
+        h('div', {},
+          h('h2', {}, b.name),
+          h('p', {}, `${fmtDate(b.date)}, ${hour(b.hour)} to ${hour(b.endHour)}`),
+          b.code && h('p', {}, 'Door code ', h('span', { class: 'code' }, b.code)),
+          b.info && h('p', { class: 'muted' }, b.info)),
+        b.canCancel
+          ? h('button', { class: 'btn plain', onclick: async e => {
+            const btn = e.currentTarget;
+            if (await ask('Cancel this booking?', [`${b.name}, ${fmtDate(b.date)}, ${hour(b.hour)} to ${hour(b.endHour)}`,
+              ...(b.hours > 1 ? ['To give up just one hour, tap that hour on the schedule instead.'] : [])], 'Cancel booking', { no: 'Keep it' }))
+              act(btn, async () => { await api('/cancel', { ids: b.ids }); toast('Booking cancelled.'); route(); });
+          } }, 'Cancel')
+          : h('p', { class: 'muted' }, 'Too late to cancel online'))))
+        : h('div', { class: 'panel stack' }, h('p', {}, 'You have nothing booked.'), h('div', {}, h('a', { class: 'btn', href: '#/book' }, 'Book a time'))),
+      cutoff > 0 && h('p', { class: 'muted' }, `You can cancel up to ${plural(cutoff, 'hour')} before your booking starts.`));
+  },
+
+  account: () => h('div', { class: 'stack' }, h('h1', {}, 'My account'),
+    h('div', { class: 'panel' }, form([
+      field('Your name', input('name', { value: me.name, autocomplete: 'name', maxlength: 60 }), 'Other members see this on the schedule.'),
+      h('p', {}, 'Email: ', me.email),
+      h('h2', {}, 'Change password'),
+      field('Current password', input('current', { type: 'password', autocomplete: 'current-password', required: false })),
+      field('New password', input('password', { type: 'password', autocomplete: 'new-password', minlength: 8, required: false }), 'Leave blank to keep your current one.'),
+    ], 'Save changes', async v => { await api('/account', v); toast('Changes saved.'); await start('#/account'); })),
+    h('div', {}, h('button', { class: 'btn plain', onclick: e => act(e.currentTarget, async () => { await api('/logout', {}); await start('#/login'); }) }, 'Sign out'))),
+
+  // ---- Administration ----
+  async admin(tab = 'members') {
+    if (!me.admin) { location.hash = '#/book'; return h('div'); }
+    const tabs = { members: 'Members', block: 'Block time', settings: 'Door codes and rules', usage: 'Usage' };
+    if (!tabs[tab]) tab = 'members';
+    return h('div', { class: 'stack' }, h('h1', {}, 'Admin'),
+      h('div', { class: 'sub' }, Object.entries(tabs).map(([k, v]) => h('a', { href: '#/admin/' + k, 'aria-current': k === tab && 'page' }, v))),
+      await adminTabs[tab]());
+  },
+};
+
+const view = { date: null, data: null, sel: new Set(), early: false, root: null };
+const key = (space, hr) => `${space} ${hr}`;
+async function loadDay(date) {
+  const data = await api('/day' + (date ? '?date=' + date : ''));
+  if (data.date !== view.date) { view.sel.clear(); view.early = false; }
+  view.date = data.date; view.data = data;
+  // Drop anything someone else has just taken.
+  let lost = 0;
+  for (const s of data.slots) if (view.sel.delete(key(s.space, s.hour))) lost++;
+  if (lost) toast('Someone just booked a time you had picked.');
+}
+const goDay = d => loadDay(d).then(drawDay, e => toast(e.message));
+
+function drawDay() {
+  const { date, now, spaces, slots } = view.data;
+  const at = new Map(slots.map(s => [key(s.space, s.hour), s]));
+  const isToday = date === now.date, past = hr => date < now.date || (isToday && hr < now.hour);
+  // Hours that are over, or the middle of the night, start folded away.
+  const foldTo = date < now.date ? 0 : isToday ? now.hour : 6;
+  const folded = view.early ? 0 : foldTo;
+  const foldedBooked = slots.filter(s => s.hour < foldTo).length;
+  const monday = addDays(date, -((asDate(date).getUTCDay() + 6) % 7));
+  const day = d => h('button', { 'aria-pressed': String(d === date), class: d === now.date && 'today', 'aria-label': fmtDate(d), onclick: () => goDay(d) },
+    fmtDate(d, { weekday: 'short' }).replace('.', ''), h('b', {}, String(asDate(d).getUTCDate())));
+
+  const cell = (sp, hr) => {
+    const s = at.get(key(sp.id, hr)), label = `${sp.name}, ${hour(hr)}`;
+    if (s) {
+      const cls = 'cell ' + (s.kind === 'block' ? 'block' : s.mine ? 'mine' : 'taken');
+      const txt = s.mine ? 'You' : s.who;
+      return s.mine || (me.admin && s.kind === 'booking')
+        ? h('button', { class: cls, 'aria-label': `${label}, booked by ${txt}. See options`, onclick: e => openSlot(e.currentTarget, sp, s) }, txt)
+        : h('div', { class: cls }, txt);
+    }
+    if (past(hr)) return h('div', { class: 'cell taken muted' }, 'Past');
+    const k = key(sp.id, hr), on = view.sel.has(k);
+    return h('button', { class: 'cell open' + (on ? ' sel' : ''), 'data-k': k, 'aria-pressed': String(on), 'aria-label': `${label}, open`,
+      onclick: () => {
+        on ? view.sel.delete(k) : view.sel.add(k);
+        drawDay();
+        view.root.querySelector(`[data-k="${k}"]`)?.focus({ preventScroll: true });
+      } }, on ? '✓ Picked' : 'Open');
+  };
+  const rows = [];
+  for (let hr = folded; hr < 24; hr++) rows.push(h('div', { class: 'row' }, h('div', { class: 'time' }, hour(hr)), spaces.map(sp => cell(sp, hr))));
+
+  view.root.replaceChildren(
+    h('div', { class: 'dayhead' }, h('h1', {}, (isToday ? 'Today, ' : '') + fmtDate(date, isToday ? { month: 'long', day: 'numeric' } : undefined)),
+      h('div', { class: 'acts' }, !isToday && h('button', { class: 'btn plain', onclick: () => goDay(now.date) }, 'Today'),
+        h('input', { type: 'date', 'aria-label': 'Go to a date', value: date, onchange: e => e.target.value && goDay(e.target.value) }))),
+    h('div', { class: 'week' },
+      h('button', { class: 'arrow', 'aria-label': 'Previous week', onclick: () => goDay(addDays(date, -7)) }, '‹'),
+      Array.from({ length: 7 }, (_, i) => day(addDays(monday, i))),
+      h('button', { class: 'arrow', 'aria-label': 'Next week', onclick: () => goDay(addDays(date, 7)) }, '›')),
+    h('div', { class: 'grid' },
+      h('div', { class: 'row heads' }, h('div'), spaces.map(s => h('div', {}, s.name))),
+      foldTo > 0 && !view.early && h('button', { class: 'link early', onclick: () => { view.early = true; drawDay(); } },
+        `Show ${isToday ? 'earlier hours' : `12 AM to ${hour(foldTo)}`}${foldedBooked ? ` (${foldedBooked} booked)` : ''}`),
+      rows));
+  drawBar();
+}
+
+let members = null;
+function drawBar() {
+  const n = view.sel.size;
+  if (!n || !view.root?.isConnected && location.hash.slice(2, 6) !== 'book') return void $('bar').replaceChildren();
+  if ($('bar').firstChild) { $('bar').querySelector('.btn').textContent = `Book ${plural(n, 'hour')}`; return; }
+  const guest = h('input', { placeholder: 'Their name', 'aria-label': 'Name of the person', maxlength: 60, hidden: true });
+  const pick = me.admin && h('select', { onchange: () => { guest.hidden = pick.value !== 'guest'; if (!guest.hidden) guest.focus(); } },
+    h('option', { value: '' }, 'Myself'), h('option', { value: 'guest' }, 'A guest (no account)'));
+  if (pick) (members ? Promise.resolve(members) : api('/admin/members')).then(list => {
+    members = list;
+    pick.append(...list.filter(m => m.confirmed && !m.disabled && m.id !== me.id).map(m => h('option', { value: m.id }, m.name)));
+  }).catch(e => toast(e.message));
+  $('bar').replaceChildren(h('div', { class: 'in' },
+    pick && h('label', {}, 'Booking for', pick, guest),
+    h('div', { class: 'acts' },
+      h('button', { class: 'link', onclick: () => { view.sel.clear(); drawDay(); } }, 'Clear'),
+      h('button', { class: 'btn', onclick: e => act(e.currentTarget, async () => {
+        if (pick?.value === 'guest' && !guest.value.trim()) { guest.focus(); throw new Error('Please enter their name.'); }
+        const slots = [...view.sel].map(k => { const [space, hr] = k.split(' '); return { space, date: view.date, hour: +hr }; });
+        try {
+          await api('/book', { slots, ...(pick?.value === 'guest' ? { guest: guest.value } : pick?.value ? { memberId: +pick.value } : {}) });
+          view.sel.clear();
+          if (!pick?.value) { location.hash = '#/mine'; toast('You\'re booked. A confirmation is on its way to your email.'); }
+          else { toast('Booked.'); await goDay(view.date); }
+        } catch (err) { if (err.status === 409) await goDay(view.date); throw err; }
+      }) }, `Book ${plural(n, 'hour')}`))));
+}
+
+async function openSlot(btn, sp, s) {
+  const { now, cutoff } = view.data;
+  const away = (asDate(view.date) - asDate(now.date)) / 36e5 + s.hour - now.hour;
+  const over = away < 0, allowed = !over && (me.admin || away > cutoff || away >= cutoff && cutoff === 0);
+  const yes = await ask(`${sp.name}, ${hour(s.hour)} to ${hour(s.hour + 1)}`,
+    [fmtDate(view.date), s.mine ? 'This is your booking.' : `Booked by ${s.who}.`,
+      ...(s.mine && !over ? [h('p', {}, h('a', { href: '#/mine', onclick: e => e.target.closest('dialog').close('') }, 'See the door code in My bookings'))] : []),
+      ...(!allowed && !over ? [`It's too late to cancel online. Bookings can be cancelled up to ${plural(cutoff, 'hour')} ahead.`] : [])],
+    allowed && 'Cancel this hour', { no: 'Keep it' });
+  if (yes) act(btn, async () => { await api('/cancel', { ids: [s.id] }); toast('That hour is open again.'); await goDay(view.date); });
+}
+
+const adminTabs = {
+  async members() {
+    const list = members = await api('/admin/members');
+    const set = (m, f, on) => async e => {
+      const btn = e.currentTarget;
+      const q = f === 'admin'
+        ? on ? [`Make ${m.name} an administrator?`, ['They will be able to manage members, bookings and door codes.'], 'Make administrator', { danger: false }]
+          : [`Remove ${m.name} as an administrator?`, ['They can still book as a member.'], 'Remove']
+        : on ? [`Turn off ${m.name}'s account?`, ['They won\'t be able to sign in, and their upcoming bookings will be cancelled.'], 'Turn off'] : null;
+      if (q && !await ask(...q)) return;
+      act(btn, async () => { await api('/admin/member', { id: m.id, field: f, on }); route(); });
+    };
+    return h('div', { class: 'panel' }, h('h2', {}, plural(list.length, 'member')), list.map(m => h('div', { class: 'item' },
+      h('div', {}, h('b', {}, m.name), m.admin ? ' (administrator)' : '', h('p', { class: 'muted' }, m.email),
+        m.disabled ? h('p', { class: 'err' }, 'Account turned off') : !m.confirmed && h('p', { class: 'muted' }, 'Hasn\'t confirmed their email yet')),
+      m.id === me.id ? h('span', { class: 'muted' }, 'You') : h('div', { class: 'acts' },
+        m.confirmed && !m.disabled ? h('button', { class: 'btn plain', onclick: set(m, 'admin', !m.admin) }, m.admin ? 'Remove as admin' : 'Make admin') : null,
+        h('button', { class: 'btn plain', onclick: set(m, 'disabled', !m.disabled) }, m.disabled ? 'Turn on' : 'Turn off')))));
+  },
+
+  async block() {
+    const [blocks, day] = await Promise.all([api('/admin/blocks'), api('/day')]);
+    const hours = (name, from, to, val) => h('select', { name }, Array.from({ length: to - from + 1 }, (_, i) => h('option', { value: i + from, selected: i + from === val }, i + from === 24 ? '12 AM (midnight)' : hour(i + from))));
+    const first = input('first', { type: 'date', value: day.now.date, min: day.now.date }), last = input('last', { type: 'date', value: day.now.date, min: day.now.date });
+    first.addEventListener('change', () => { if (last.value < first.value) last.value = first.value; });
+    return h('div', { class: 'stack' },
+      h('div', { class: 'panel stack' }, h('h2', {}, 'Block off time'), h('p', { class: 'muted' }, 'For events, maintenance or regular activities. Members see the reason on the schedule and can\'t book over it.'),
+        form([
+          field('What is it for?', input('reason', { maxlength: 60, placeholder: 'Volleyball' })),
+          field('Space', h('select', { name: 'space' }, day.spaces.map(s => h('option', { value: s.id }, s.name)))),
+          h('div', { class: 'two' }, field('First day', first), field('Last day', last)),
+          h('div', { class: 'two' }, field('From', hours('hour', 0, 23, 18)), field('Until', hours('endHour', 1, 24, 20))),
+          field('Repeats', h('select', { name: 'repeat' }, h('option', { value: 'daily' }, 'Every day in those dates'), h('option', { value: 'weekly' }, 'Once a week, same weekday as the first day'))),
+        ], 'Block this time', async v => { await api('/admin/block', { ...v, hour: +v.hour, endHour: +v.endHour }); toast('Time blocked.'); route(); })),
+      h('div', { class: 'panel' }, h('h2', {}, 'Coming up'), blocks.length ? blocks.map(b => h('div', { class: 'item' },
+        h('div', {}, h('b', {}, b.label), h('p', {}, `${b.name}, ${hour(b.hour)} to ${hour(b.endHour)}`),
+          h('p', { class: 'muted' }, b.days === 1 ? fmtDate(b.first) : `${plural(b.days, 'day')}, ${fmtDate(b.first)} to ${fmtDate(b.last)}`)),
+        h('button', { class: 'btn plain', onclick: async e => {
+          const btn = e.currentTarget;
+          if (await ask(`Remove "${b.label}"?`, ['All of its upcoming hours will open up for booking.'], 'Remove')) act(btn, async () => { await api('/admin/unblock', { id: b.block_id }); route(); });
+        } }, 'Remove'))) : h('p', { class: 'muted' }, 'Nothing is blocked off.')));
+  },
+
+  async settings() {
+    const s = await api('/admin/settings');
+    return h('div', { class: 'panel' }, form([
+      s.spaces.map(sp => h('div', { class: 'stack' }, h('h2', {}, sp.name),
+        field('Door code', input('code-' + sp.id, { value: sp.code, required: false, maxlength: 40, autocomplete: 'off' }), 'Shown only to people with a booking, on their bookings page and in their emails.'),
+        field('Instructions', h('textarea', { name: 'info-' + sp.id, rows: 2, maxlength: 500, value: sp.info }), 'Optional, such as which door to use or turning off the lights.'))),
+      h('h2', {}, 'Cancelling'),
+      field('Hours of notice members must give', input('cutoff', { type: 'number', min: 0, max: 168, value: s.cutoff, inputmode: 'numeric' }), 'Administrators can cancel at any time.'),
+    ], 'Save', async v => {
+      await api('/admin/settings', { cutoff: +v.cutoff, spaces: s.spaces.map(sp => ({ id: sp.id, code: v['code-' + sp.id], info: v['info-' + sp.id] })) });
+      toast('Saved.');
+    }));
+  },
+
+  async usage() {
+    const rows = await api('/admin/usage');
+    return h('div', { class: 'panel stack' }, h('h2', {}, 'Hours booked by month'),
+      rows.length ? h('table', {}, h('thead', {}, h('tr', {}, ['Month', 'Golf', 'Gym', 'People'].map(x => h('th', { scope: 'col' }, x)))),
+        h('tbody', {}, rows.map(r => h('tr', {}, h('td', {}, fmtDate(r.month + '-01', { month: 'short', year: 'numeric' })), h('td', {}, String(r.golf)), h('td', {}, String(r.gym)), h('td', {}, String(r.people))))))
+        : h('p', { class: 'muted' }, 'No bookings yet.'),
+      h('div', {}, h('a', { class: 'btn plain', href: 'api/admin/bookings.csv' }, 'Download all bookings for Excel')));
+  },
+};
+
+// ---- Getting around ----
+const PUBLIC = ['login', 'signup', 'forgot', 'set'];
+let turn = 0;
+async function route() {
+  const mineTurn = ++turn;
+  let [page, arg] = location.hash.slice(2).split('/');
+  if (page !== 'set' && (!Object.hasOwn(pages, page) || !me !== PUBLIC.includes(page))) {
+    page = me ? 'book' : 'login';
+    history.replaceState(null, '', '#/' + page);
+  }
+  if (page !== 'book') { view.root = null; view.sel.clear(); }
+  $('bar').replaceChildren();
+  const open = me && page !== 'set';
+  $('top').replaceChildren(...(open ? [h('div', { class: 'in' },
+    h('a', { class: 'brand', href: '#/book' }, h('img', { src: 'mark.svg', alt: '', width: 52, height: 52 }), 'Masinasin Community Center'),
+    h('nav', { 'aria-label': 'Main' }, [['book', 'Book'], ['mine', 'My bookings'], ['account', 'Account'], ...(me.admin ? [['admin', 'Admin']] : [])]
+      .map(([k, v]) => h('a', { href: '#/' + k, 'aria-current': k === page && 'page' }, v))))] : []));
+  let node;
+  try { node = await pages[page](arg); }
+  catch (e) { node = h('div', { class: 'panel stack' }, h('p', {}, e.message), h('div', {}, h('button', { class: 'btn', onclick: route }, 'Try again'))); }
+  if (mineTurn === turn) $('main').replaceChildren(node);
+}
+async function start(hash) {
+  members = null;
+  try { me = (await api('/me')).user; } catch (e) {
+    return void $('main').replaceChildren(h('div', { class: 'panel stack' }, h('p', {}, e.message), h('div', {}, h('button', { class: 'btn', onclick: () => start() }, 'Try again'))));
+  }
+  if (hash) history.replaceState(null, '', hash);
+  await route();
+}
+addEventListener('hashchange', () => { scrollTo(0, 0); route(); });
+
+// Keep the schedule current while someone is looking at it.
+const refresh = () => {
+  if (document.hidden || !view.root?.isConnected || document.querySelector('dialog') || view.root.contains(document.activeElement) && document.activeElement.type === 'date') return;
+  loadDay(view.date).then(() => {
+    const k = document.activeElement?.dataset?.k;
+    drawDay();
+    if (k) view.root.querySelector(`[data-k="${k}"]`)?.focus({ preventScroll: true });
+  }).catch(() => {});
+};
+setInterval(refresh, 30e3);
+document.addEventListener('visibilitychange', refresh);
+start();
