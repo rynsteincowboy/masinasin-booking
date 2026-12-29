@@ -255,3 +255,16 @@ test('time helpers', () => {
   const r = toRanges([{ id: 1, ...slot(23) }, { id: 2, ...slot(0, '2027-01-13') }]);
   assert.equal(r.length, 1); assert.equal(r[0].endHour, 1);
 });
+
+test('other addresses redirect to the official one', async t => {
+  const http = await import('node:http');
+  const { app } = createApp({ db: openDb(':memory:'), baseUrl: 'https://masinasin.com', send: async () => {} });
+  const server = http.createServer(app);
+  await new Promise(r => server.listen(0, r));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const get = (path, host) => new Promise((ok, no) => http.get({ port: server.address().port, path, headers: { host } }, r => { r.resume(); ok([r.statusCode, r.headers.location]); }).on('error', no));
+  assert.deepEqual(await get('/x?y=1', 'www.masinasin.com'), [302, 'https://masinasin.com/x?y=1']);
+  assert.deepEqual(await get('//evil.example/', 'masinasin-booking.fly.dev'), [302, 'https://masinasin.com//evil.example/']);
+  assert.deepEqual(await get('/', 'masinasin.com'), [200, undefined]);
+  assert.deepEqual(await get('/healthz', '10.0.0.1:8080'), [200, undefined]);
+});

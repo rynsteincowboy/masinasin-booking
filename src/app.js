@@ -57,6 +57,11 @@ export function createApp({ db, send, baseUrl, adminEmails = [], now = () => new
     next();
   });
   app.get('/healthz', (req, res) => { q('SELECT 1').get(); res.send('ok'); });
+  // One official address: www and the old fly.dev address send people there. (After /healthz, which the host calls by IP.)
+  if (secure) app.use((req, res, next) => {
+    if ((req.headers.host || '').toLowerCase() === new URL(baseUrl).host) return next();
+    res.redirect(req.method === 'GET' ? 302 : 307, baseUrl + (req.originalUrl.startsWith('/') ? req.originalUrl : '/'));
+  });
   app.use(express.static(fileURLToPath(new URL('../public', import.meta.url))));
 
   const api = express.Router();
