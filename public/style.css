@@ -116,7 +116,7 @@ summary { cursor: pointer; padding: 10px 0; color: var(--green-dark); font-weigh
 .clashes { margin: 0; padding-left: 20px; max-height: 40vh; overflow: auto; }
 [hidden] { display: none !important; }
 .visitor { display: flex; gap: 12px 20px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-bottom: 18px; padding: 14px 20px; }
-.visitor p { flex: 1 1 240px; }
+.visitor p { flex: 1 1 300px; font-size: 22px; line-height: 1.35; font-weight: 600; } .visitor .tel { font-weight: 700; }
 .cell.free { color: var(--green-dark); }
 .usage td:first-child { overflow-wrap: anywhere; } .usage .who { display: block; color: var(--muted); }
 .tel { white-space: nowrap; font-weight: 600; }
