@@ -206,13 +206,14 @@ export function createApp({ db, send, baseUrl, adminEmails = [], now = () => new
   const SLOT = `SELECT s.*, u.name AS user_name, u.email AS user_email FROM slots s LEFT JOIN users u ON u.id=s.user_id`;
   const who = s => s.user_name || s.label;
 
-  api.get('/day', member, (req, res) => {
+  // Anyone may see when the spaces are free. Only members are told who has a time, or what it's blocked for.
+  api.get('/day', (req, res) => {
     const c = clock(), date = req.query.date || c.date;
     need(validDate(date), 'Bad date');
     res.json({
-      date, now: { date: c.date, hour: c.hour }, cutoff: cutoff(),
+      member: !!req.user, date, now: { date: c.date, hour: c.hour }, cutoff: cutoff(),
       spaces: q('SELECT id,name FROM spaces ORDER BY id').all(),
-      slots: q(`${SLOT} WHERE s.date=? ORDER BY s.hour`).all(date).map(s => ({
+      slots: q(`${SLOT} WHERE s.date=? ORDER BY s.hour`).all(date).map(s => (!req.user ? { space: s.space, hour: s.hour, kind: 'taken' } : {
         id: s.id, space: s.space, hour: s.hour, kind: s.kind, who: who(s), mine: s.user_id === req.user.id, repeats: !!s.series_id,
       })),
     });

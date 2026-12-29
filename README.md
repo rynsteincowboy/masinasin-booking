@@ -8,7 +8,7 @@ Members book virtual golf or the gymnasium by the hour, from a phone or computer
 - Administrators can make other people administrators, either when adding them or later.
 - Any booking can repeat every week, for up to a year. If some dates are taken, the member can book the rest.
 - Both spaces are open 24/7, one booking per hour, with no limit on how much or how far ahead people book.
-- Signed-in members see who has each hour. Instructions for a space are shown to people with a booking.
+- Anyone can see which hours are open or booked. Only signed-in members see who has each hour. Instructions for a space are shown to people with a booking.
 - Members can cancel up to 2 hours ahead. Administrators can change that, and can cancel at any time.
 - Emails: confirmation, cancellation, and a reminder 24 hours ahead.
 - Administrators manage members, book for guests, block off time, set instructions and rules, and download bookings.

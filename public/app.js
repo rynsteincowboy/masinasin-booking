@@ -106,7 +106,8 @@ const pages = {
     form([emailField(), field('Password', input('password', { type: 'password', autocomplete: 'current-password' }))], 'Sign in',
       async v => { await api('/login', v); await start('#/book'); }),
     h('p', {}, h('a', { href: '#/forgot' }, 'Forgot your password?')),
-    h('p', { class: 'muted' }, 'Bookings are for members. To get an account, ask an administrator.')),
+    h('a', { class: 'btn plain', href: '#/book' }, 'See the schedule'),
+    h('p', { class: 'muted' }, 'Anyone can see the schedule, but only members can book. To get an account, ask an administrator.')),
 
   forgot: () => gate('Choose a new password',
     form([emailField()], 'Email me a link', async v => { await api('/forgot', v); sent(v.email); }),
@@ -167,6 +168,7 @@ const view = { date: null, data: null, sel: new Set(), early: false, root: null 
 const key = (space, hr) => `${space} ${hr}`;
 async function loadDay(date) {
   const data = await api('/day' + (date ? '?date=' + date : ''));
+  if (me && !data.member) { me = null; location.hash = '#/login'; route(); throw new Error('Please sign in again.'); }
   if (data.date !== view.date) { view.sel.clear(); view.early = false; }
   view.date = data.date; view.data = data;
   // Drop anything someone else has just taken.
@@ -192,12 +194,13 @@ function drawDay() {
     const s = at.get(key(sp.id, hr)), label = `${sp.name}, ${hour(hr)}`;
     if (s) {
       const cls = 'cell ' + (s.kind === 'block' ? 'block' : s.mine ? 'mine' : 'taken');
-      const txt = s.mine ? 'You' : s.who;
-      return s.mine || (me.admin && s.kind === 'booking')
+      const txt = !me ? 'Booked' : s.mine ? 'You' : s.who;
+      return s.mine || (me?.admin && s.kind === 'booking')
         ? h('button', { class: cls, 'aria-label': `${label}, booked by ${txt}. See options`, onclick: e => openSlot(e.currentTarget, sp, s) }, txt)
         : h('div', { class: cls }, txt);
     }
     if (past(hr)) return h('div', { class: 'cell taken muted' }, 'Past');
+    if (!me) return h('div', { class: 'cell free' }, 'Open');
     const k = key(sp.id, hr), on = view.sel.has(k);
     return h('button', { class: 'cell open' + (on ? ' sel' : ''), 'data-k': k, 'aria-pressed': String(on), 'aria-label': `${label}, open`,
       onclick: () => {
@@ -209,7 +212,8 @@ function drawDay() {
   const rows = [];
   for (let hr = folded; hr < 24; hr++) rows.push(h('div', { class: 'row' }, h('div', { class: 'time' }, hour(hr)), spaces.map(sp => cell(sp, hr))));
 
-  view.root.replaceChildren(
+  view.root.replaceChildren(...[
+    !me && h('div', { class: 'panel visitor' }, h('p', {}, 'Only members can book. To become a member, ask an administrator.'), h('a', { class: 'btn', href: '#/login' }, 'Sign in to book')),
     h('div', { class: 'dayhead' }, h('h1', {}, (isToday ? 'Today, ' : '') + fmtDate(date, isToday ? { month: 'long', day: 'numeric' } : undefined)),
       h('div', { class: 'acts' }, !isToday && h('button', { class: 'btn plain', onclick: () => goDay(now.date) }, 'Today'),
         h('input', { type: 'date', 'aria-label': 'Go to a date', value: date, onchange: e => e.target.value && goDay(e.target.value) }))),
@@ -221,7 +225,7 @@ function drawDay() {
       h('div', { class: 'row heads' }, h('div'), spaces.map(s => h('div', {}, s.name))),
       foldTo > 0 && !view.early && h('button', { class: 'link early', onclick: () => { view.early = true; drawDay(); } },
         `Show ${isToday ? 'earlier hours' : `12 AM to ${hour(foldTo)}`}${foldedBooked ? ` (${foldedBooked} booked)` : ''}`),
-      rows));
+      rows)].filter(Boolean));
   drawBar();
 }
 
@@ -371,16 +375,16 @@ let turn = 0;
 async function route() {
   const mineTurn = ++turn;
   let [page, arg] = location.hash.slice(2).split('/');
-  if (page !== 'set' && (!Object.hasOwn(pages, page) || !me !== PUBLIC.includes(page))) {
+  if (page !== 'set' && (!Object.hasOwn(pages, page) || (page !== 'book' && !me !== PUBLIC.includes(page)))) {
     page = me ? 'book' : 'login';
     history.replaceState(null, '', '#/' + page);
   }
   if (page !== 'book') { view.root = null; view.sel.clear(); }
   $('bar').replaceChildren();
-  const open = me && page !== 'set';
+  const open = page === 'book' || (me && page !== 'set');
   $('top').replaceChildren(...(open ? [h('div', { class: 'in' },
     h('a', { class: 'brand', href: '#/book' }, h('img', { src: 'mark.svg', alt: '', width: 52, height: 52 }), 'Masinasin Community Center'),
-    h('nav', { 'aria-label': 'Main' }, [['book', 'Book'], ['mine', 'My bookings'], ['account', 'Account'], ...(me.admin ? [['admin', 'Admin']] : [])]
+    h('nav', { 'aria-label': 'Main' }, (!me ? [['book', 'Schedule'], ['login', 'Sign in']] : [['book', 'Book'], ['mine', 'My bookings'], ['account', 'Account'], ...(me.admin ? [['admin', 'Admin']] : [])])
       .map(([k, v]) => h('a', { href: '#/' + k, 'aria-current': k === page && 'page' }, v))))] : []));
   let node;
   try { node = await pages[page](arg); }

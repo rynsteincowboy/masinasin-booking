@@ -236,7 +236,7 @@ test('turning an account off signs them out and frees their time', async t => {
   const a = await join('Ann', 'ann@example.com');
   await a('/book', { slots: [slot(10)] });
   await lee('/admin/member', { id: a.id, field: 'disabled', on: true });
-  assert.equal((await a('/day')).status, 401);
+  assert.equal((await a('/mine')).status, 401);
   assert.equal((await a('/login', { email: 'ann@example.com', password: 'correct horse' })).status, 403);
   assert.equal((await lee('/day?date=2027-01-12')).body.slots.length, 0);
 });
@@ -267,4 +267,19 @@ test('other addresses redirect to the official one', async t => {
   assert.deepEqual(await get('//evil.example/', 'masinasin-booking.fly.dev'), [302, 'https://masinasin.com//evil.example/']);
   assert.deepEqual(await get('/', 'masinasin.com'), [200, undefined]);
   assert.deepEqual(await get('/healthz', '10.0.0.1:8080'), [200, undefined]);
+});
+
+test('visitors see only that a time is booked, and cannot book', async t => {
+  const { client, join, lee } = await setup(t);
+  const a = await join('Ann', 'ann@example.com'), visitor = client();
+  await a('/book', { slots: [slot(19)], repeatUntil: '2027-01-26' });
+  await lee('/book', { slots: [slot(20)], guest: 'Zed' });
+  await lee('/admin/block', { space: 'gym', first: '2027-01-12', last: '2027-01-12', hour: 18, endHour: 19, reason: 'Smith wedding' });
+  const day = (await visitor('/day?date=2027-01-12')).body;
+  assert.equal(day.member, false);
+  assert.deepEqual(day.slots, [{ space: 'gym', hour: 18, kind: 'taken' }, { space: 'golf', hour: 19, kind: 'taken' }, { space: 'golf', hour: 20, kind: 'taken' }]);
+  assert.equal((await a('/day?date=2027-01-12')).body.slots[1].who, 'Ann');
+  assert.equal((await visitor('/book', { slots: [slot(9)] })).status, 401);
+  assert.equal((await visitor('/cancel', { ids: [1] })).status, 401);
+  assert.equal((await visitor('/mine')).status, 401);
 });

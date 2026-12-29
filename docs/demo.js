@@ -50,8 +50,8 @@ const routes = {
   '/account': (b, me) => { need(clean(b.name, 60).length > 1, 'Please enter your name.'); me.name = clean(b.name, 60); return {}; },
   '/day': (b, me, q) => {
     const c = localNow(), date = q.get('date') || c.date;
-    return { date, now: { date: c.date, hour: c.hour }, cutoff: s.cutoff, spaces: s.spaces.map(({ id, name }) => ({ id, name })),
-      slots: s.slots.filter(x => x.date === date).sort((a, z) => a.hour - z.hour).map(x => ({ id: x.id, space: x.space, hour: x.hour, kind: x.kind, who: who(x), mine: x.user_id === me.id, repeats: !!x.series_id })) };
+    return { member: !!me, date, now: { date: c.date, hour: c.hour }, cutoff: s.cutoff, spaces: s.spaces.map(({ id, name }) => ({ id, name })),
+      slots: s.slots.filter(x => x.date === date).sort((a, z) => a.hour - z.hour).map(x => (!me ? { space: x.space, hour: x.hour, kind: 'taken' } : { id: x.id, space: x.space, hour: x.hour, kind: x.kind, who: who(x), mine: x.user_id === me.id, repeats: !!x.series_id })) };
   },
   '/book': (b, me) => {
     const guest = clean(b.guest, 60), uid = guest ? null : b.memberId || me.id;
@@ -139,7 +139,7 @@ function link(u) {
 }
 
 window.demoFetch = async (url, opts) => {
-  const u = new URL(url, 'https://demo'), path = u.pathname.slice(4), open = ['/me', '/forgot', '/token', '/password', '/login', '/logout'];
+  const u = new URL(url, 'https://demo'), path = u.pathname.slice(4), open = ['/me', '/day', '/forgot', '/token', '/password', '/login', '/logout'];
   const reply = (status, data) => ({ ok: status < 400, status, json: async () => structuredClone(data) });
   try {
     const me = user(s.me);
