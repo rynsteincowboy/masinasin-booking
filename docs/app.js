@@ -359,13 +359,28 @@ const adminTabs = {
     }));
   },
 
-  async usage() {
-    const rows = await api('/admin/usage');
-    return h('div', { class: 'panel stack' }, h('h2', {}, 'Hours booked by month'),
-      rows.length ? h('table', {}, h('thead', {}, h('tr', {}, ['Month', 'Golf', 'Gym', 'People'].map(x => h('th', { scope: 'col' }, x)))),
-        h('tbody', {}, rows.map(r => h('tr', {}, h('td', {}, fmtDate(r.month + '-01', { month: 'short', year: 'numeric' })), h('td', {}, String(r.golf)), h('td', {}, String(r.gym)), h('td', {}, String(r.people))))))
-        : h('p', { class: 'muted' }, 'No bookings yet.'),
-      h('div', {}, h('a', { class: 'btn plain', href: 'api/admin/bookings.csv' }, 'Download all bookings for Excel')));
+  async usage(month = '') {
+    const u = await api('/admin/usage?month=' + month), name = m => fmtDate(m + '-01', { month: 'long', year: 'numeric' });
+    const table = (heads, rows) => h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', { scope: 'col' }, x)))),
+      h('tbody', {}, rows.map(r => h('tr', {}, r.map(x => h('td', {}, x))))));
+    const months = [...new Set([u.thisMonth, ...u.months.map(r => r.month)])].sort().reverse();
+    const pick = h('select', { onchange: async e => {
+      const old = e.target.closest('.usage');
+      e.target.disabled = true;
+      try { const next = await this.usage(e.target.value); old.replaceWith(next); next.querySelector('select').focus(); }
+      catch (err) { e.target.disabled = false; e.target.value = u.month; toast(err.message); }
+    } }, months.map(m => h('option', { value: m }, name(m))), h('option', { value: 'all' }, 'All time, up to now'));
+    pick.value = u.month;
+    return h('div', { class: 'usage stack' },
+      h('div', { class: 'panel stack' }, h('h2', {}, 'Hours by member'), field('Show', pick),
+        table(['Name', 'Golf', 'Gym', 'Total'], u.members.map(m => [
+          [m.name, m.guest ? h('small', { class: 'who' }, 'Guest') : h('small', { class: 'who' }, m.email + (m.off ? ' (access turned off)' : ''))],
+          String(m.golf), String(m.gym), String(m.golf + m.gym)])),
+        u.month !== 'all' && u.month >= u.thisMonth && h('p', { class: 'muted' }, 'Includes bookings still to come that month.')),
+      h('div', { class: 'panel stack' }, h('h2', {}, 'Hours booked by month'),
+        u.months.length ? table(['Month', 'Golf', 'Gym', 'People'], u.months.map(r => [fmtDate(r.month + '-01', { month: 'short', year: 'numeric' }), String(r.golf), String(r.gym), String(r.people)]))
+          : h('p', { class: 'muted' }, 'No bookings yet.'),
+        h('div', {}, h('a', { class: 'btn plain', href: 'api/admin/bookings.csv' }, 'Download all bookings for Excel'))));
   },
 };
 

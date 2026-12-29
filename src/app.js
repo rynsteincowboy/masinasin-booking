@@ -438,9 +438,25 @@ export function createApp({ db, send, baseUrl, adminEmails = [], now = () => new
     res.json({ ok: true });
   });
 
-  api.get('/admin/usage', admin, (req, res) => res.json(q(`SELECT substr(date,1,7) AS month,
-    SUM(space='golf') AS golf, SUM(space='gym') AS gym, COUNT(DISTINCT COALESCE(CAST(user_id AS TEXT), label)) AS people
-    FROM slots WHERE kind='booking' GROUP BY month ORDER BY month DESC LIMIT 24`).all()));
+  // Hours per member for one month, or every hour up to now ("all"). Members with none are listed too.
+  api.get('/admin/usage', admin, (req, res) => {
+    const c = clock(), month = req.query.month || c.date.slice(0, 7), all = month === 'all';
+    need(all || validDate(month + '-01'), 'Bad month');
+    const when = all ? '(s.date < ?1 OR (s.date = ?1 AND s.hour <= ?2))' : 'substr(s.date,1,7) = ?1';
+    const args = all ? [c.date, c.hour] : [month];
+    const hours = "SUM(s.space='golf') AS golf, SUM(s.space='gym') AS gym";
+    const members = [
+      ...q(`SELECT u.name, u.email, u.disabled, ${hours} FROM users u
+        LEFT JOIN slots s ON s.user_id=u.id AND s.kind='booking' AND ${when} GROUP BY u.id`).all(...args),
+      ...q(`SELECT s.label AS name, 1 AS guest, ${hours} FROM slots s
+        WHERE s.kind='booking' AND s.user_id IS NULL AND ${when} GROUP BY s.label`).all(...args),
+    ].map(m => ({ name: m.name, email: m.email, guest: !!m.guest, golf: m.golf || 0, gym: m.gym || 0, off: !!m.disabled }))
+      .filter(m => !m.off || m.golf + m.gym)
+      .sort((a, b) => b.golf + b.gym - a.golf - a.gym || a.name.localeCompare(b.name));
+    res.json({ month, thisMonth: c.date.slice(0, 7), members, months: q(`SELECT substr(date,1,7) AS month,
+      SUM(space='golf') AS golf, SUM(space='gym') AS gym, COUNT(DISTINCT COALESCE(CAST(user_id AS TEXT), label)) AS people
+      FROM slots WHERE kind='booking' GROUP BY month ORDER BY month DESC LIMIT 24`).all() });
+  });
 
   api.get('/admin/bookings.csv', admin, (req, res) => {
     // A leading ' stops a spreadsheet from running a name like "=1+1" as a formula.

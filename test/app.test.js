@@ -283,3 +283,22 @@ test('visitors see only that a time is booked, and cannot book', async t => {
   assert.equal((await visitor('/cancel', { ids: [1] })).status, 401);
   assert.equal((await visitor('/mine')).status, 401);
 });
+
+test('administrators see hours by member', async t => {
+  const { join, lee } = await setup(t);
+  const a = await join('Ann', 'ann@example.com');
+  await join('Bob', 'bob@example.com');
+  await a('/book', { slots: [slot(19), slot(20), { ...slot(9), space: 'gym' }] });
+  await lee('/book', { slots: [slot(10)], guest: 'Zed' });
+  await lee('/admin/block', { space: 'gym', first: '2027-01-12', last: '2027-01-12', hour: 18, endHour: 19, reason: 'Wedding' });
+  const u = (await lee('/admin/usage?month=2027-01')).body, of = (x, n) => { const m = x.members.find(m => m.name === n); return m && [m.golf, m.gym, m.guest]; };
+  assert.equal(u.members[0].name, 'Ann');
+  assert.deepEqual(of(u, 'Ann'), [2, 1, false]);
+  assert.deepEqual(of(u, 'Zed'), [1, 0, true]);
+  assert.deepEqual(of(u, 'Bob'), [0, 0, false]);
+  assert.equal(of(u, 'Wedding'), undefined);
+  assert.deepEqual(of((await lee('/admin/usage?month=2026-11')).body, 'Ann'), [0, 0, false]);
+  assert.deepEqual(of((await lee('/admin/usage?month=all')).body, 'Ann'), [0, 0, false]); // still to come
+  assert.equal((await lee('/admin/usage?month=nope')).status, 400);
+  assert.equal((await a('/admin/usage?month=all')).status, 403);
+});

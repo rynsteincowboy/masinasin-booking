@@ -50,7 +50,7 @@ In production the site shows an "Almost ready" page that names any required sett
 To use your own web address, add a certificate for it on the app's Certificates page, add the DNS records it shows, and set the `BASE_URL` secret last, once the address works. Other addresses then redirect to it.
 
 Never run more than one machine.
-Fly.io takes a daily snapshot of the disk. The Usage page also has a spreadsheet download of all bookings.
+Fly.io takes a daily snapshot of the disk. The Usage page shows hours by member and by month, and has a spreadsheet download of all bookings.
 
 To hand over the bill, move the app to an organization with the new owner's card: `fly apps move masinasin-booking --org <name>`.
 

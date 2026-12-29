@@ -129,8 +129,18 @@ const routes = {
     s.cutoff = b.cutoff; for (const x of b.spaces) space(x.id).info = clean(x.info, 500);
     return {};
   },
-  '/admin/usage': () => Object.entries(Object.groupBy(s.slots.filter(x => x.kind === 'booking'), x => x.date.slice(0, 7))).sort().reverse()
-    .map(([month, g]) => ({ month, golf: g.filter(x => x.space === 'golf').length, gym: g.filter(x => x.space === 'gym').length, people: new Set(g.map(who)).size })),
+  '/admin/usage': (b, me, p) => {
+    const c = localNow(), month = p.get('month') || c.date.slice(0, 7), booked = s.slots.filter(x => x.kind === 'booking');
+    const sum = g => ({ golf: g.filter(x => x.space === 'golf').length, gym: g.filter(x => x.space === 'gym').length });
+    const chosen = booked.filter(x => month === 'all' ? x.date < c.date || (x.date === c.date && x.hour <= c.hour) : x.date.startsWith(month));
+    const guests = Object.entries(Object.groupBy(chosen.filter(x => !x.user_id), x => x.label));
+    return { month, thisMonth: c.date.slice(0, 7),
+      members: [...s.users.map(u => ({ name: u.name, email: u.email, guest: false, off: !!u.disabled, ...sum(chosen.filter(x => x.user_id === u.id)) })),
+        ...guests.map(([name, g]) => ({ name, guest: true, off: false, ...sum(g) }))]
+        .filter(m => !m.off || m.golf + m.gym).sort((x, y) => y.golf + y.gym - x.golf - x.gym || x.name.localeCompare(y.name)),
+      months: Object.entries(Object.groupBy(booked, x => x.date.slice(0, 7))).sort().reverse()
+        .map(([m, g]) => ({ month: m, ...sum(g), people: new Set(g.map(who)).size })) };
+  },
 };
 let mail = null;
 function link(u) {
