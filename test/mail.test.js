@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import net from 'node:net';
 import { createMailer } from '../src/mail.js';
 
-test('emails are really sent, and say not to reply', async t => {
+for (const contact of [null, { name: 'Pat', address: 'pat.help@example.com' }])
+test(`emails are really sent, ${contact ? 'and replies go to the contact person' : 'and say not to reply'}`, async t => {
   // A tiny stand-in mail server.
   let got = '';
   const server = net.createServer(c => {
@@ -19,10 +20,13 @@ test('emails are really sent, and say not to reply', async t => {
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   t.after(() => server.close());
-  const send = createMailer({ smtp: { host: '127.0.0.1', port: server.address().port, secure: false, ignoreTLS: true }, from: 'Center <noreply@example.com>' });
+  const send = createMailer({ smtp: { host: '127.0.0.1', port: server.address().port, secure: false, ignoreTLS: true }, from: 'Center <noreply@example.com>', contact });
   await send({ to: 'pat@example.com', subject: 'Hello', lines: ['<b>Hi</b>'], button: { label: 'Go', url: 'https://example.com/' } });
   const text = got.replace(/=\r\n/g, '');
   assert.match(text, /RCPT TO:<pat@example.com>/);
-  assert.equal(text.match(/nobody checks this inbox/g).length, 2); // plain and formatted versions
+  // plain and formatted versions
+  assert.equal(text.match(contact ? /write to Pat at pat\.help@example\.com/g : /nobody checks this inbox/g).length, 2);
+  assert.equal(/^Reply-To: Pat <pat\.help@example\.com>/m.test(text), !!contact);
+  assert.equal(text.match(/RCPT TO/g).length, 1); // the contact is never copied in
   assert.match(text, /&lt;b&gt;Hi/);
 });

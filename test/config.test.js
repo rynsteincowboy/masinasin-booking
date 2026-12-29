@@ -22,3 +22,11 @@ test('Yahoo addresses use Yahoo\'s server', () => {
     assert.deepEqual([c.missing, c.smtp.host, c.smtp.auth.pass], [[], 'smtp.mail.yahoo.com', 'abcdefghijklmnop']);
   }
 });
+
+test('the contact person is optional but must be a real address', () => {
+  const c = CONTACT => { const { contact, missing } = readConfig({ CONTACT }, 1); return [contact, missing.some(m => m.startsWith('CONTACT'))]; };
+  assert.deepEqual(c('Pat <pat@example.com>'), [{ name: 'Pat', address: 'pat@example.com' }, false]);
+  assert.deepEqual(c('pat@example.com'), [{ name: '', address: 'pat@example.com' }, false]);
+  assert.deepEqual(c(undefined), [null, false]);
+  assert.deepEqual(c('call Pat'), [null, true]);
+});

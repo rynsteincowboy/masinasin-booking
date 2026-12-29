@@ -7,7 +7,7 @@ import { createApp } from './src/app.js';
 import { readConfig } from './src/config.js';
 
 const { PORT = 3000, DATA_DIR = './data', ADMIN_EMAILS = '', NODE_ENV } = process.env;
-const { baseUrl, smtp, from, missing } = readConfig(process.env, PORT);
+const { baseUrl, smtp, from, contact, missing } = readConfig(process.env, PORT);
 
 if (NODE_ENV === 'production' && missing.length) {
   // Say what's missing instead of crashing, so a first launch can be finished from the host's website.
@@ -22,7 +22,7 @@ if (NODE_ENV === 'production' && missing.length) {
 function start() {
   mkdirSync(DATA_DIR, { recursive: true });
   const db = openDb(join(DATA_DIR, 'bookings.db'));
-  const { app, sendReminders } = createApp({ db, send: createMailer({ smtp, from }), baseUrl, adminEmails: ADMIN_EMAILS.split(',') });
+  const { app, sendReminders } = createApp({ db, send: createMailer({ smtp, from, contact }), baseUrl, adminEmails: ADMIN_EMAILS.split(',') });
   const server = app.listen(PORT, () => console.log(`Masinasin bookings running at ${baseUrl}`));
   const remind = () => sendReminders().catch(e => console.error('Reminders:', e));
   remind();
