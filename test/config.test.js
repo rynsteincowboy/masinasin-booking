@@ -1,0 +1,17 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readConfig } from '../src/config.js';
+
+test('Gmail on Fly.io needs only three settings', () => {
+  const c = readConfig({ FLY_APP_NAME: 'masinasin', ADMIN_EMAILS: 'a@b.ca', SMTP_USER: 'hall@gmail.com', SMTP_PASSWORD: 'abcd efgh ijkl mnop' }, 1);
+  assert.deepEqual(c.missing, []);
+  assert.equal(c.baseUrl, 'https://masinasin.fly.dev');
+  assert.equal(c.from, 'Masinasin Community Center <hall@gmail.com>');
+  assert.deepEqual(c.smtp, { host: 'smtp.gmail.com', port: 465, secure: true, auth: { user: 'hall@gmail.com', pass: 'abcdefghijklmnop' } });
+});
+
+test('missing settings are named, and nothing is needed to try it locally', () => {
+  assert.deepEqual(readConfig({ FLY_APP_NAME: 'x' }, 1).missing, ['ADMIN_EMAILS', 'SMTP_USER', 'SMTP_PASSWORD']);
+  assert.deepEqual(readConfig({ SMTP_USER: 'resend', SMTP_PASSWORD: 'k', ADMIN_EMAILS: 'a@b.ca', SMTP_HOST: 'smtp.example.com', BASE_URL: 'https://x.ca/' }, 1).missing, ['MAIL_FROM']);
+  assert.equal(readConfig({}, 3000).baseUrl, 'http://localhost:3000');
+});

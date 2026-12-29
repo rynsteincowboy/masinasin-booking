@@ -2,9 +2,9 @@ import nodemailer from 'nodemailer';
 
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
-/** Returns send({ to, subject, lines, button }). Without smtpUrl, mail is printed instead (local use only). */
-export function createMailer({ smtpUrl, from }) {
-  const transport = smtpUrl && nodemailer.createTransport(smtpUrl);
+/** Returns send({ to, subject, lines, button }). Without smtp settings, mail is printed instead (local use only). */
+export function createMailer({ smtp, from }) {
+  const transport = smtp && nodemailer.createTransport(smtp);
   return async ({ to, subject, lines, button }) => {
     const text = [...lines, ...(button ? [`${button.label}: ${button.url}`] : []), 'Masinasin Community Center'].join('\n\n');
     if (!transport) return void console.log(`\n--- EMAIL (not sent) to ${to}\n${subject}\n\n${text}\n---`);

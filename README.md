@@ -29,21 +29,23 @@ Run the tests with `npm test`.
 | Name | What it is |
 | --- | --- |
 | `ADMIN_EMAILS` | The administrators' emails, separated by commas. They are added and emailed an invitation when the site starts. |
-| `BASE_URL` | The site's public address, with https:// |
-| `SMTP_URL` | Email service login, such as `smtps://user:password@smtp.example.com:465` |
-| `MAIL_FROM` | The sender, such as `Masinasin Community Center <bookings@example.com>` |
+| `SMTP_USER` | The email account that sends the messages, such as a Gmail address |
+| `SMTP_PASSWORD` | That account's password. For Gmail this must be an "app password" |
+| `SMTP_HOST` | Optional. The email service's server. Gmail (`smtp.gmail.com`) if left out |
+| `MAIL_FROM` | The sender, such as `Masinasin Community Center <bookings@example.com>`. Optional when `SMTP_USER` is an email address |
+| `BASE_URL` | The site's public address, with https://. On Fly.io it is only needed with your own web address |
 | `DATA_DIR` | Where the database is kept (`/data` in the container) |
 
-All but `DATA_DIR` are required in production; the app won't start without them.
+In production the site shows an "Almost ready" page that names any required setting still missing.
 
 ## Put it online with Fly.io
 
     fly launch --copy-config --no-deploy
     fly volumes create data --size 1 --region ord
-    fly secrets set ADMIN_EMAILS=... SMTP_URL=... MAIL_FROM=...
+    fly secrets set ADMIN_EMAILS=... SMTP_USER=... SMTP_PASSWORD=...
     fly deploy --ha=false
 
-If the app name or web address changes, update `BASE_URL` in `fly.toml`. Never run more than one machine.
+Never run more than one machine.
 Fly.io takes a daily snapshot of the disk. The Usage page also has a spreadsheet download of all bookings.
 
 To hand over the bill, move the app to an organization with the new owner's card: `fly apps move masinasin-booking --org <name>`.

@@ -1,9 +1,6 @@
 app = "masinasin-booking"
 primary_region = "ord"
 
-[env]
-  BASE_URL = "https://masinasin-booking.fly.dev"
-
 [mounts]
   source = "data"
   destination = "/data"
@@ -24,4 +21,4 @@ primary_region = "ord"
 
 [[vm]]
   size = "shared-cpu-1x"
-  memory = "512mb"
+  memory = "256mb"
