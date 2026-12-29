@@ -4,7 +4,7 @@ import net from 'node:net';
 import { createMailer } from '../src/mail.js';
 
 for (const contact of [null, { name: 'Pat', address: 'pat.help@example.com' }])
-test(`emails are really sent, ${contact ? 'and replies go to the contact person' : 'and say not to reply'}`, async t => {
+test(`emails are really sent, ${contact ? 'and show the contact person' : 'and say not to reply'}`, async t => {
   // A tiny stand-in mail server.
   let got = '';
   const server = net.createServer(c => {
@@ -26,7 +26,10 @@ test(`emails are really sent, ${contact ? 'and replies go to the contact person'
   assert.match(text, /RCPT TO:<pat@example.com>/);
   // plain and formatted versions
   assert.equal(text.match(contact ? /write to Pat at pat\.help@example\.com/g : /nobody checks this inbox/g).length, 2);
-  assert.equal(/^Reply-To: Pat <pat\.help@example\.com>/m.test(text), !!contact);
+  const header = n => text.replace(/\r\n[ \t]+/g, ' ').match(new RegExp(`^${n}: (.*?)\\r?$`, 'm'))?.[1];
+  assert.equal(header('Subject'), 'Hello');
+  assert.equal(header('From'), 'Center <noreply@example.com>');
+  assert.equal(header('Reply-To'), undefined);
   assert.equal(text.match(/RCPT TO/g).length, 1); // the contact is never copied in
   assert.match(text, /&lt;b&gt;Hi/);
 });
