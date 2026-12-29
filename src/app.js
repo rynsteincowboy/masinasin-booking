@@ -24,6 +24,8 @@ async function checkPassword(pw, stored) {
 class Oops extends Error { constructor(status, msg, extra) { super(msg); this.status = status; this.extra = extra; } }
 const need = (ok, msg, status = 400) => { if (!ok) throw new Oops(status, msg); };
 const text = (v, max) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
+// Like text(), but keeps line breaks.
+const lines = (v, max) => (typeof v === 'string' ? v.replace(/\r\n?/g, '\n').replace(/[^\S\n]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, max) : '');
 const isHour = h => Number.isInteger(h) && h >= 0 && h <= 23;
 
 export function createApp({ db, send, baseUrl, adminEmails = [], now = () => new Date() }) {
@@ -435,6 +437,33 @@ export function createApp({ db, send, baseUrl, adminEmails = [], now = () => new
       for (const s of req.body.spaces)
         q('UPDATE spaces SET info=? WHERE id=?').run(text(s.info, 500), String(s.id));
     });
+    res.json({ ok: true });
+  });
+
+  // ---- Notices ----
+  const NOTICES = 'ORDER BY important DESC, posted DESC, id DESC';
+  const notice = n => ({ ...n, important: !!n.important, members: !!n.members });
+  api.get('/notices', (req, res) => res.json(q(`SELECT id, title, body, posted, important, members FROM notices
+    WHERE (until IS NULL OR until >= ?) AND (members = 0 OR ?) ${NOTICES}`).all(clock().date, req.user ? 1 : 0).map(notice)));
+
+  api.get('/admin/notices', admin, (req, res) => res.json({ today: clock().date, notices: q(`SELECT * FROM notices ${NOTICES}`).all().map(notice) }));
+
+  api.post('/admin/notice', admin, (req, res) => {
+    const { id, important, members } = req.body, title = text(req.body.title, 80), body = lines(req.body.body, 2000), until = req.body.until || null, today = clock().date;
+    need(title, 'Please give the notice a title.');
+    need(until === null || (validDate(until) && until >= today), 'The last day to show it can\'t be in the past.');
+    const values = [title, body, until, important === true ? 1 : 0, members === true ? 1 : 0];
+    if (id === undefined) q('INSERT INTO notices (title,body,until,important,members,posted) VALUES (?,?,?,?,?,?)').run(...values, today);
+    else {
+      need(Number.isInteger(id), 'Bad request');
+      need(q('UPDATE notices SET title=?, body=?, until=?, important=?, members=? WHERE id=?').run(...values, id).changes, 'Someone has already deleted that notice.', 404);
+    }
+    res.json({ ok: true });
+  });
+
+  api.post('/admin/notice-delete', admin, (req, res) => {
+    need(Number.isInteger(req.body.id), 'Bad request');
+    q('DELETE FROM notices WHERE id=?').run(req.body.id);
     res.json({ ok: true });
   });
 

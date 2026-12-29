@@ -302,3 +302,30 @@ test('administrators see hours by member', async t => {
   assert.equal((await lee('/admin/usage?month=nope')).status, 400);
   assert.equal((await a('/admin/usage?month=all')).status, 403);
 });
+
+test('notices: who can post, who can see, and when they come down', async t => {
+  const { s, client, join, lee } = await setup(t);
+  const a = await join('Ann', 'ann@example.com'), visitor = client(), titles = async c => (await c('/notices')).body.map(n => n.title);
+  const post = (x, c = lee) => c('/admin/notice', { title: 'T', body: '', until: '', important: false, members: false, ...x });
+  assert.equal((await post({}, a)).status, 403);
+  assert.equal((await post({}, visitor)).status, 401);
+  assert.equal((await post({ title: '  ' })).status, 400);
+  assert.equal((await post({ until: '2027-01-09' })).status, 400);
+  await post({ title: 'Urgent', important: true });
+  await post({ title: 'Until today', until: '2027-01-10', body: 'One\r\n\r\n\r\n\r\nTwo   <b>x</b>' });
+  await post({ title: 'Private', members: true });
+  assert.deepEqual(await titles(visitor), ['Urgent', 'Until today']);
+  assert.deepEqual(await titles(a), ['Urgent', 'Private', 'Until today']);
+  const all = (await lee('/admin/notices')).body.notices, today = all.find(n => n.title === 'Until today');
+  assert.equal(today.body, 'One\n\nTwo <b>x</b>');
+  assert.equal(today.posted, '2027-01-10');
+  s.now = new Date('2027-01-11T18:30:00Z');
+  assert.deepEqual(await titles(visitor), ['Urgent']);
+  assert.equal((await lee('/admin/notices')).body.notices.length, 3);
+  await post({ id: today.id, title: 'Back again' });
+  assert.deepEqual(await titles(visitor), ['Urgent', 'Back again']);
+  assert.equal((await a('/admin/notice-delete', { id: today.id })).status, 403);
+  assert.equal((await lee('/admin/notice-delete', { id: today.id })).status, 200);
+  assert.equal((await post({ id: today.id })).status, 404);
+  assert.deepEqual(await titles(visitor), ['Urgent']);
+});

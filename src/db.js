@@ -42,6 +42,14 @@ export function openDb(file) {
       created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
       UNIQUE (space, date, hour)
     );
+    CREATE TABLE IF NOT EXISTS notices (
+      id INTEGER PRIMARY KEY,
+      title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '',
+      posted TEXT NOT NULL,             -- local date
+      until TEXT,                       -- last local date to show it, or NULL to keep it up
+      important INTEGER NOT NULL DEFAULT 0,
+      members INTEGER NOT NULL DEFAULT 0 -- 1 hides it from visitors
+    );
     CREATE INDEX IF NOT EXISTS slots_user ON slots(user_id, date);
     CREATE INDEX IF NOT EXISTS slots_series ON slots(series_id);
     INSERT OR IGNORE INTO spaces (id, name) VALUES ('golf', 'Virtual golf'), ('gym', 'Gymnasium');

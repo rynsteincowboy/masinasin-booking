@@ -19,6 +19,7 @@ function seed() {
 let s;
 try { s = JSON.parse(localStorage.getItem(KEY)); } catch { /* start fresh */ }
 s ||= seed();
+s.notices ||= [{ id: s.next++, title: 'Sample notice: volleyball starts this week', body: 'Everyone is welcome. Bring indoor shoes.', posted: localNow().date, until: null, important: false, members: false }];
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* private browsing */ } };
 
 const need = (ok, error, status = 400) => { if (!ok) throw { status, error }; };
@@ -29,6 +30,8 @@ const space = id => s.spaces.find(x => x.id === id);
 const who = x => user(x.user_id)?.name || x.label;
 const taken = (sp, d, h) => s.slots.find(x => x.space === sp && x.date === d && x.hour === h);
 const over = x => slotMs(x.date, x.hour) + H <= localNow().ms;
+
+const sorted = () => [...s.notices].sort((a, b) => b.important - a.important || b.posted.localeCompare(a.posted) || b.id - a.id);
 
 const routes = {
   '/me': () => ({ user: user(s.me) || null }),
@@ -123,6 +126,17 @@ const routes = {
     for (const x of rows) s.slots.push({ ...x, id: s.next++, kind: 'block', user_id: null, label: clean(b.reason, 60), block_id });
     return {};
   },
+  '/notices': (b, me) => sorted().filter(n => (!n.until || n.until >= localNow().date) && (me || !n.members)),
+  '/admin/notices': () => ({ today: localNow().date, notices: sorted() }),
+  '/admin/notice': b => {
+    const title = clean(b.title, 80), today = localNow().date;
+    need(title, 'Please give the notice a title.');
+    need(!b.until || b.until >= today, 'The last day to show it can\'t be in the past.');
+    const v = { title, body: String(b.body || '').trim().slice(0, 2000), until: b.until || null, important: !!b.important, members: !!b.members };
+    if (b.id) Object.assign(s.notices.find(n => n.id === b.id) || {}, v); else s.notices.push({ id: s.next++, posted: today, ...v });
+    return {};
+  },
+  '/admin/notice-delete': b => { s.notices = s.notices.filter(n => n.id !== b.id); return {}; },
   '/admin/unblock': b => { s.slots = s.slots.filter(x => x.block_id !== b.id || over(x)); return {}; },
   '/admin/settings': b => {
     if (!b) return { cutoff: s.cutoff, spaces: s.spaces };
@@ -149,7 +163,7 @@ function link(u) {
 }
 
 window.demoFetch = async (url, opts) => {
-  const u = new URL(url, 'https://demo'), path = u.pathname.slice(4), open = ['/me', '/day', '/forgot', '/token', '/password', '/login', '/logout'];
+  const u = new URL(url, 'https://demo'), path = u.pathname.slice(4), open = ['/me', '/day', '/notices', '/forgot', '/token', '/password', '/login', '/logout'];
   const reply = (status, data) => ({ ok: status < 400, status, json: async () => structuredClone(data) });
   try {
     const me = user(s.me);

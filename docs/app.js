@@ -66,6 +66,39 @@ function form(kids, submitLabel, onsubmit) {
   } }, kids, err, btn);
 }
 
+// ---- Notices ----
+/** Turns web addresses, emails and phone numbers into links. */
+function linked(txt) {
+  const out = [];
+  let at = 0;
+  for (const m of txt.matchAll(/\b(?:https?:\/\/|www\.)[^\s<>"]+|[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\(?\b\d{3}\)?[ .-]\d{3}[ .-]\d{4}\b/gi)) {
+    const t = m[0].replace(/[.,;:!?)'\]]+$/, ''), web = /^(https?:|www\.)/i.test(t);
+    const href = web ? (/^http/i.test(t) ? t : 'https://' + t) : t.includes('@') ? 'mailto:' + t : 'tel:+1' + t.replace(/\D/g, '');
+    out.push(txt.slice(at, m.index), h('a', { href, target: web && '_blank', rel: web && 'noopener' }, t));
+    at = m.index + t.length;
+  }
+  return [...out, txt.slice(at)];
+}
+const noticeDate = d => fmtDate(d, { month: 'long', day: 'numeric', year: 'numeric' });
+function noticeCard(n, brief) {
+  const start = n.body.split('\n').slice(0, 4).join('\n');
+  const short = start.length > 140 ? start.slice(0, 140).replace(/\s+\S*$/, '') : start, cut = brief && short.length < n.body.length;
+  return h('article', { class: 'panel notice' + (n.important ? ' urgent' : '') },
+    n.important && h('p', { class: 'flag' }, 'Important'),
+    h('h2', {}, n.title),
+    n.body && h('p', { class: 'words' }, linked(cut ? short + '…' : n.body)),
+    cut && h('p', {}, h('a', { href: '#/notices' }, 'Read more')),
+    h('p', { class: 'muted' }, 'Posted ' + noticeDate(n.posted) + (n.members ? '. Members only' : '')));
+}
+/** The newest notices, for the top of the schedule. Problems here must never hide the schedule. */
+async function loadNotices(box) {
+  const list = await api('/notices').catch(() => null), now = JSON.stringify(list);
+  if (!list || box.shown === now) return;
+  box.shown = now;
+  box.replaceChildren(...(list.length ? [h('section', { class: 'stack notices', 'aria-label': 'Notices' }, list.slice(0, 3).map(n => noticeCard(n, true)),
+    list.length > 3 && h('a', { href: '#/notices' }, `See all ${list.length} notices`))] : []));
+}
+
 // ---- My bookings ----
 const times = b => `${hour(b.hour)} to ${hour(b.endHour)}`;
 const cancelBtn = (label, question, lines, yes, fn) => h('button', { class: 'btn plain', onclick: async e => {
@@ -139,10 +172,18 @@ const pages = {
   // ---- Schedule ----
   async book() {
     const root = h('div');
-    await loadDay(view.date);
+    view.notices = h('div');
+    await Promise.all([loadDay(view.date), loadNotices(view.notices)]);
     view.root = root;
     drawDay();
-    return root;
+    return h('div', {}, view.notices, root);
+  },
+
+  async notices() {
+    const list = await api('/notices');
+    return h('div', { class: 'stack' }, h('h1', {}, 'Notices'),
+      list.length ? list.map(n => noticeCard(n)) : h('div', { class: 'panel' }, h('p', {}, 'There are no notices right now.')),
+      h('div', {}, h('a', { class: 'btn plain', href: '#/book' }, 'Back to the schedule')));
   },
 
   async mine() {
@@ -166,7 +207,7 @@ const pages = {
   // ---- Administration ----
   async admin(tab = 'members') {
     if (!me.admin) { location.hash = '#/book'; return h('div'); }
-    const tabs = { members: 'Members', block: 'Block time', settings: 'Instructions and rules', usage: 'Usage' };
+    const tabs = { members: 'Members', notices: 'Notices', block: 'Block time', settings: 'Instructions and rules', usage: 'Usage' };
     if (!tabs[tab]) tab = 'members';
     return h('div', { class: 'stack' }, h('h1', {}, 'Admin'),
       h('div', { class: 'sub' }, Object.entries(tabs).map(([k, v]) => h('a', { href: '#/admin/' + k, 'aria-current': k === tab && 'page' }, v))),
@@ -356,6 +397,35 @@ const adminTabs = {
         } }, 'Remove'))) : h('p', { class: 'muted' }, 'Nothing is blocked off.')));
   },
 
+  async notices(editing) {
+    const { today, notices } = await api('/admin/notices'), n = editing || {};
+    const show = async (btn, x) => act(btn, async () => { const next = await this.notices(x); btn.closest('.notes').replaceWith(next); scrollTo(0, 0); next.querySelector('[name=title]').focus(); });
+    const tick = (name, label, note) => h('label', { class: 'tick' }, h('input', { type: 'checkbox', name, checked: !!n[name] }), h('span', {}, label, h('small', {}, note)));
+    return h('div', { class: 'stack notes' },
+      h('div', { class: 'panel stack' }, h('h2', {}, editing ? 'Change this notice' : 'Post a notice'),
+        h('p', { class: 'muted' }, 'Notices show above the schedule, for members and visitors.'),
+        form([
+          field('Title', input('title', { maxlength: 80, value: n.title, placeholder: 'Gym closed Saturday' })),
+          field('Message', h('textarea', { name: 'body', rows: 5, maxlength: 2000, value: n.body }), 'Optional. Web addresses, emails and phone numbers become links.'),
+          field('Last day to show it', input('until', { type: 'date', required: false, min: today, value: n.until }), 'Optional. Leave blank to keep it up until you delete it.'),
+          tick('important', 'Important', 'Stays at the top and stands out.'),
+          tick('members', 'Members only', 'Hidden from visitors who aren\'t signed in.'),
+        ], editing ? 'Save changes' : 'Post', async v => {
+          await api('/admin/notice', { ...(editing && { id: n.id }), title: v.title, body: v.body, until: v.until, important: !!v.important, members: !!v.members });
+          toast(editing ? 'Notice changed.' : 'Notice posted.'); await route();
+        }),
+        editing && h('div', {}, h('button', { class: 'btn plain', onclick: e => show(e.currentTarget) }, 'Go back without saving'))),
+      h('div', { class: 'panel' }, h('h2', {}, plural(notices.length, 'notice')), notices.length ? notices.map(x => h('div', { class: 'item' },
+        h('div', {}, h('b', {}, x.title), h('p', { class: 'muted' }, [`Posted ${noticeDate(x.posted)}`, x.important && 'Important', x.members && 'Members only', x.until && x.until >= today && `Shows until ${noticeDate(x.until)}`].filter(Boolean).join('. ')),
+          x.until && x.until < today && h('p', { class: 'err' }, `Came down after ${noticeDate(x.until)}`)),
+        h('div', { class: 'acts' },
+          h('button', { class: 'btn plain', 'aria-label': `Edit ${x.title}`, onclick: e => show(e.currentTarget, x) }, 'Edit'),
+          h('button', { class: 'btn plain', 'aria-label': `Delete ${x.title}`, onclick: async e => {
+            const btn = e.currentTarget;
+            if (await ask(`Delete "${x.title}"?`, ['It will be gone for everyone.'], 'Delete')) act(btn, async () => { await api('/admin/notice-delete', { id: x.id }); toast('Notice deleted.'); route(); });
+          } }, 'Delete')))) : h('p', { class: 'muted' }, 'Nothing posted yet.')));
+  },
+
   async settings() {
     const s = await api('/admin/settings');
     return h('div', { class: 'panel' }, form([
@@ -396,18 +466,18 @@ const adminTabs = {
 
 // ---- Getting around ----
 const signOut = e => act(e.currentTarget, async () => { await api('/logout', {}); await start('#/login'); });
-const PUBLIC = ['login', 'forgot', 'set'];
+const PUBLIC = ['login', 'forgot', 'set'], ANYONE = ['book', 'notices'];
 let turn = 0;
 async function route() {
   const mineTurn = ++turn;
   let [page, arg] = location.hash.slice(2).split('/');
-  if (page !== 'set' && (!Object.hasOwn(pages, page) || (page !== 'book' && !me !== PUBLIC.includes(page)))) {
+  if (page !== 'set' && (!Object.hasOwn(pages, page) || (!ANYONE.includes(page) && !me !== PUBLIC.includes(page)))) {
     page = me ? 'book' : 'login';
     history.replaceState(null, '', '#/' + page);
   }
   if (page !== 'book') { view.root = null; view.sel.clear(); }
   $('bar').replaceChildren();
-  const open = page === 'book' || (me && page !== 'set');
+  const open = ANYONE.includes(page) || (me && page !== 'set');
   $('top').replaceChildren(...(open ? [h('div', { class: 'in' },
     h('div', { class: 'top' },
       homeLink('brand', h('img', { src: 'mark.svg', alt: '', width: 52, height: 52 }), 'Masinasin Community Center'),
@@ -433,6 +503,7 @@ addEventListener('hashchange', () => { scrollTo(0, 0); route(); });
 // Keep the schedule current while someone is looking at it.
 const refresh = () => {
   if (document.hidden || !view.root?.isConnected || document.querySelector('dialog') || view.root.contains(document.activeElement) && document.activeElement.type === 'date') return;
+  loadNotices(view.notices);
   loadDay(view.date).then(() => {
     const k = document.activeElement?.dataset?.k;
     drawDay();
