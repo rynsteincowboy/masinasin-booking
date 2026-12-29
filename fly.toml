@@ -1,24 +1,29 @@
-app = "masinasin-booking"
-primary_region = "ord"
+# fly.toml app configuration file generated for masinasin-booking on 2026-12-29T14:33:23Z
+#
+# See https://docs.fly.io/reference/configuration for information about how to use this file.
+#
 
-[mounts]
-  source = "data"
-  destination = "/data"
+app = 'masinasin-booking'
+primary_region = 'sjc'
+
+[build]
+[[mounts]]
+  source = 'data'
+  destination = '/data'
 
 [http_service]
   internal_port = 8080
   force_https = true
-  # Stays on so reminder emails go out. Run exactly one machine: the database lives on its disk.
-  auto_stop_machines = "off"
+  auto_stop_machines = 'off'
   min_machines_running = 1
 
   [[http_service.checks]]
-    method = "GET"
-    path = "/healthz"
-    interval = "30s"
-    timeout = "5s"
-    grace_period = "10s"
+    interval = '30s'
+    timeout = '5s'
+    grace_period = '10s'
+    method = 'GET'
+    path = '/healthz'
 
 [[vm]]
-  size = "shared-cpu-1x"
-  memory = "256mb"
+  size = 'shared-cpu-1x'
+  memory = '256mb'
