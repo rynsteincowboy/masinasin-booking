@@ -86,6 +86,7 @@ button.cell.open:hover { border-color: var(--green); background: #f0f6f2; }
 .panel { background: var(--paper); border-radius: 8px; padding: 20px; }
 .gate { max-width: 420px; margin: 0 auto; text-align: center; }
 .gate .logo { width: min(260px, 64vw); height: auto; margin: 12px auto 4px; display: block; }
+.home { display: block; width: fit-content; margin: 0 auto; border-radius: 50%; }
 .gate .panel { text-align: left; }
 form { display: grid; gap: 14px; }
 .field { display: grid; gap: 5px; font-weight: 600; min-width: 0; }

@@ -90,9 +90,17 @@ function series(g) {
 }
 
 // ---- Signing in ----
+// Home is the sign-in page for visitors, and today's schedule for members.
+const homeLink = (cls, ...kids) => {
+  const hash = me ? '#/book' : '#/login';
+  return h('a', { class: cls, href: hash, onclick: () => {
+    view.date = null;
+    if (location.hash === hash) { scrollTo(0, 0); route(); } // Already there, so the address won't change.
+  } }, ...kids);
+};
 function gate(title, ...kids) {
   return h('div', { class: 'gate stack' },
-    h('img', { class: 'logo', src: 'logo.svg', alt: 'Masinasin Golf, with a 1953-54 champions basketball', width: 260, height: 260 }),
+    homeLink('home', h('img', { class: 'logo', src: 'logo.svg', alt: 'Masinasin Golf, with a 1953-54 champions basketball. Home', width: 260, height: 260 })),
     h('h1', {}, 'Masinasin Community Center'),
     h('div', { class: 'panel stack' }, h('h2', {}, title), kids));
 }
@@ -402,7 +410,7 @@ async function route() {
   const open = page === 'book' || (me && page !== 'set');
   $('top').replaceChildren(...(open ? [h('div', { class: 'in' },
     h('div', { class: 'top' },
-      h('a', { class: 'brand', href: '#/book' }, h('img', { src: 'mark.svg', alt: '', width: 52, height: 52 }), 'Masinasin Community Center'),
+      homeLink('brand', h('img', { src: 'mark.svg', alt: '', width: 52, height: 52 }), 'Masinasin Community Center'),
       me && h('button', { class: 'signout', onclick: signOut }, 'Sign out')),
     h('nav', { 'aria-label': 'Main' }, (!me ? [['book', 'Schedule'], ['login', 'Sign in']] : [['book', 'Book'], ['mine', 'My bookings'], ['account', 'Account'], ...(me.admin ? [['admin', 'Admin']] : [])])
       .map(([k, v]) => h('a', { href: '#/' + k, 'aria-current': k === page && 'page' }, v))))] : []));
