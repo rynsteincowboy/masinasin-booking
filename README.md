@@ -43,7 +43,7 @@ In production the site shows an "Almost ready" page that names any required sett
 ## Put it online with Fly.io
 
     fly launch --copy-config --no-deploy
-    fly volumes create data --size 1 --region ord
+    fly volumes create data --size 1 --region sjc
     fly secrets set ADMIN_EMAILS=... SMTP_USER=... SMTP_PASSWORD=...
     fly deploy --ha=false
 

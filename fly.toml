@@ -1,5 +1,5 @@
 app = "masinasin-booking"
-primary_region = "ord"
+primary_region = "sjc"
 
 [mounts]
   source = "data"
