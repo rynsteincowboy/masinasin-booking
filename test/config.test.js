@@ -15,3 +15,10 @@ test('missing settings are named, and nothing is needed to try it locally', () =
   assert.deepEqual(readConfig({ SMTP_USER: 'resend', SMTP_PASSWORD: 'k', ADMIN_EMAILS: 'a@b.ca', SMTP_HOST: 'smtp.example.com', BASE_URL: 'https://x.ca/' }, 1).missing, ['MAIL_FROM']);
   assert.equal(readConfig({}, 3000).baseUrl, 'http://localhost:3000');
 });
+
+test('Yahoo addresses use Yahoo\'s server', () => {
+  for (const user of ['hall@yahoo.ca', 'hall@yahoo.com', 'hall@ymail.com']) {
+    const c = readConfig({ FLY_APP_NAME: 'x', ADMIN_EMAILS: 'a@b.ca', SMTP_USER: user, SMTP_PASSWORD: 'abcd efgh ijkl mnop' }, 1);
+    assert.deepEqual([c.missing, c.smtp.host, c.smtp.auth.pass], [[], 'smtp.mail.yahoo.com', 'abcdefghijklmnop']);
+  }
+});

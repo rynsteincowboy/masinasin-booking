@@ -31,8 +31,8 @@ Run the tests with `npm test`.
 | --- | --- |
 | `ADMIN_EMAILS` | The administrators' emails, separated by commas. They are added and emailed an invitation when the site starts. |
 | `SMTP_USER` | The email account that sends the messages, such as a Gmail address |
-| `SMTP_PASSWORD` | That account's password. For Gmail this must be an "app password" |
-| `SMTP_HOST` | Optional. The email service's server. Gmail (`smtp.gmail.com`) if left out |
+| `SMTP_PASSWORD` | That account's password. For Gmail and Yahoo this must be an "app password" |
+| `SMTP_HOST` | Optional. The email service's server. Found automatically for Gmail and Yahoo addresses |
 | `MAIL_FROM` | The sender, such as `Masinasin Community Center <bookings@example.com>`. Optional when `SMTP_USER` is an email address |
 | `BASE_URL` | The site's public address, with https://. On Fly.io it is only needed with your own web address |
 | `DATA_DIR` | Where the database is kept (`/data` in the container) |

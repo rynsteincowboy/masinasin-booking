@@ -1,8 +1,10 @@
 /** Works out the web address and email settings, and lists any required setting that is missing. */
 export function readConfig(env, port) {
-  const user = env.SMTP_USER?.trim(), host = env.SMTP_HOST?.trim() || 'smtp.gmail.com';
-  // Google shows app passwords in groups of four, with spaces that aren't part of the password.
-  const pass = host === 'smtp.gmail.com' ? env.SMTP_PASSWORD?.replace(/\s/g, '') : env.SMTP_PASSWORD;
+  const user = env.SMTP_USER?.trim();
+  const yahoo = /@(yahoo\.[a-z.]+|ymail\.com|rocketmail\.com)$/i.test(user || '');
+  const host = env.SMTP_HOST?.trim() || (yahoo ? 'smtp.mail.yahoo.com' : 'smtp.gmail.com');
+  // Google and Yahoo can show app passwords in groups of four, with spaces that aren't part of the password.
+  const pass = ['smtp.gmail.com', 'smtp.mail.yahoo.com'].includes(host) ? env.SMTP_PASSWORD?.replace(/\s/g, '') : env.SMTP_PASSWORD;
   const from = env.MAIL_FROM || (user?.includes('@') ? `Masinasin Community Center <${user}>` : '');
   const baseUrl = env.BASE_URL || (env.FLY_APP_NAME ? `https://${env.FLY_APP_NAME}.fly.dev` : '');
   const required = { ADMIN_EMAILS: env.ADMIN_EMAILS?.trim(), SMTP_USER: user, SMTP_PASSWORD: pass, MAIL_FROM: from || !user, BASE_URL: baseUrl };
