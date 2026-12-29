@@ -67,7 +67,8 @@ nav a:focus-visible, .brand:focus-visible { outline-color: #7fb894; outline-offs
 button.cell.open { color: var(--green-dark); }
 button.cell.open:hover { border-color: var(--green); background: #f0f6f2; }
 .cell.sel { background: var(--green) !important; border-color: var(--green) !important; color: #fff !important; font-weight: 600; }
-.cell.taken { background: #e3e0da; border-color: transparent; }
+.cell.taken { background: var(--red); border-color: var(--red); color: #fff; font-weight: 700; }
+.cell.past { background: #e3e0da; border-color: transparent; }
 .cell.mine { background: var(--green-soft); border-color: var(--green); font-weight: 600; }
 .cell.block { background: var(--metal-2); border-color: transparent; color: #fff; }
 .early { display: block; width: 100%; text-align: center; border-bottom: 1px solid var(--line); margin-bottom: 8px; }

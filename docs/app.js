@@ -199,7 +199,7 @@ function drawDay() {
         ? h('button', { class: cls, 'aria-label': `${label}, booked by ${txt}. See options`, onclick: e => openSlot(e.currentTarget, sp, s) }, txt)
         : h('div', { class: cls }, txt);
     }
-    if (past(hr)) return h('div', { class: 'cell taken muted' }, 'Past');
+    if (past(hr)) return h('div', { class: 'cell past muted' }, 'Past');
     if (!me) return h('div', { class: 'cell free' }, 'Open');
     const k = key(sp.id, hr), on = view.sel.has(k);
     return h('button', { class: 'cell open' + (on ? ' sel' : ''), 'data-k': k, 'aria-pressed': String(on), 'aria-label': `${label}, open`,
