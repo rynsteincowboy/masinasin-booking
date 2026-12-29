@@ -53,6 +53,7 @@ function ask(title, lines, yes, { danger = true, no = 'Go back', extra } = {}) {
   });
 }
 const field = (label, input, note) => h('label', { class: 'field' }, label, input, note && h('small', {}, note));
+const NAME_NOTE = h('strong', { class: 'important' }, 'Other members will see this on the schedule.');
 const input = (name, props = {}) => h('input', { name, required: true, ...props });
 function form(kids, submitLabel, onsubmit) {
   const err = h('p', { class: 'err', role: 'alert' }), btn = h('button', { class: 'btn' }, submitLabel);
@@ -89,7 +90,7 @@ function series(g) {
 // ---- Signing in ----
 function gate(title, ...kids) {
   return h('div', { class: 'gate stack' },
-    h('img', { class: 'logo', src: 'logo.svg', alt: 'Masinasin Golf, with a 1953-4 champions basketball', width: 260, height: 260 }),
+    h('img', { class: 'logo', src: 'logo.svg', alt: 'Masinasin Golf, with a 1953-54 champions basketball', width: 260, height: 260 }),
     h('h1', {}, 'Masinasin Community Center'),
     h('div', { class: 'panel stack' }, h('h2', {}, title), kids));
 }
@@ -118,7 +119,7 @@ const pages = {
     return gate(t.isNew ? 'Welcome! Set up your account' : 'Choose a new password',
       form([
         h('input', { type: 'hidden', name: 'username', autocomplete: 'username', value: t.email }),
-        t.isNew && field('Your name', input('name', { value: t.name, autocomplete: 'name', maxlength: 60 }), 'Other members see this on the schedule.'),
+        t.isNew && field('Your name', input('name', { value: t.name, autocomplete: 'name', maxlength: 60 }), NAME_NOTE.cloneNode(true)),
         field('Password', input('password', { type: 'password', autocomplete: 'new-password', minlength: 8 }), 'At least 8 characters.'),
       ], t.isNew ? 'Start booking' : 'Save password',
       async v => { await api('/password', { token, name: v.name, password: v.password }); await start('#/book'); }));
@@ -143,7 +144,7 @@ const pages = {
 
   account: () => h('div', { class: 'stack' }, h('h1', {}, 'My account'),
     h('div', { class: 'panel' }, form([
-      field('Your name', input('name', { value: me.name, autocomplete: 'name', maxlength: 60 }), 'Other members see this on the schedule.'),
+      field('Your name', input('name', { value: me.name, autocomplete: 'name', maxlength: 60 }), NAME_NOTE.cloneNode(true)),
       h('p', {}, 'Email: ', me.email),
       h('h2', {}, 'Change password'),
       field('Current password', input('current', { type: 'password', autocomplete: 'current-password', required: false })),
