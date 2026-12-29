@@ -56,6 +56,17 @@ test('only administrators can add members, and links work once', async t => {
   assert.equal(s.mails.length, n);
 });
 
+test('administrators can add another administrator directly', async t => {
+  const { s, client, lee, join } = await setup(t);
+  await lee('/admin/add', { name: 'Audrey', email: 'audrey@example.com', role: 'admin' });
+  const audrey = client();
+  await audrey('/password', { token: s.mails.at(-1).button.url.split('/set/')[1], password: 'correct horse' });
+  assert.equal((await audrey('/admin/add', { name: 'Kim', email: 'kim@example.com', role: 'admin' })).status, 200);
+  const sam = await join('Sam', 'sam@example.com');
+  assert.equal((await sam('/me')).body.user.admin, false);
+  assert.equal((await sam('/admin/add', { name: 'Bad', email: 'bad@example.com', role: 'admin' })).status, 403);
+});
+
 test('invitations can be sent again or withdrawn', async t => {
   const { s, client, join, lee } = await setup(t);
   const token = () => s.mails.at(-1).button.url.split('/set/')[1], c = client();

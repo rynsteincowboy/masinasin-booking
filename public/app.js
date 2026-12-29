@@ -303,9 +303,10 @@ const adminTabs = {
         act(btn, async () => { await api('/admin/remove', { id: m.id }); route(); });
     };
     return h('div', { class: 'stack' },
-      h('div', { class: 'panel stack' }, h('h2', {}, 'Add a member'),
+      h('div', { class: 'panel stack' }, h('h2', {}, 'Add a person'),
         h('p', { class: 'muted' }, 'We\'ll email them a link to choose their own password. Their email address is their username.'),
-        form([h('div', { class: 'two' }, field('Name', input('name', { maxlength: 60, autocomplete: 'off' })), field('Email', input('email', { type: 'email', autocomplete: 'off' })))], 'Add and send invitation',
+        form([h('div', { class: 'two' }, field('Name', input('name', { maxlength: 60, autocomplete: 'off' })), field('Email', input('email', { type: 'email', autocomplete: 'off' }))),
+          field('Role', h('select', { name: 'role' }, h('option', { value: 'member' }, 'Member: can book'), h('option', { value: 'admin' }, 'Administrator: can also manage members, bookings and rules')))], 'Add and send invitation',
           async v => { tell(await api('/admin/add', v), v); route(); })),
       h('div', { class: 'panel' }, h('h2', {}, plural(list.length, 'member')), list.map(m => h('div', { class: 'item' },
         h('div', {}, h('b', {}, m.name), m.admin ? ' (administrator)' : '', h('p', { class: 'muted' }, m.email),

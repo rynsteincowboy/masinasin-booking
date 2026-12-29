@@ -5,6 +5,7 @@ Members book virtual golf or the gymnasium by the hour, from a phone or computer
 ## How it works
 
 - Only members can book, and only administrators can add members. A new member gets an emailed link to choose a password. Their email address is their username.
+- Administrators can make other people administrators, either when adding them or later.
 - Any booking can repeat every week, for up to a year. If some dates are taken, the member can book the rest.
 - Both spaces are open 24/7, one booking per hour, with no limit on how much or how far ahead people book.
 - Signed-in members see who has each hour. Instructions for a space are shown to people with a booking.

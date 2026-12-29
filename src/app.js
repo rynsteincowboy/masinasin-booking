@@ -338,7 +338,8 @@ export function createApp({ db, send, baseUrl, adminEmails = [], now = () => new
   api.post('/admin/add', admin, async (req, res) => {
     const email = cleanEmail(req.body.email), name = text(req.body.name, 60);
     need(name.length >= 2, 'Please enter their name.');
-    const u = q('INSERT INTO users (email,name) VALUES (?,?) ON CONFLICT DO NOTHING RETURNING *').get(email, name);
+    const u = q('INSERT INTO users (email,name,admin) VALUES (?,?,?) ON CONFLICT DO NOTHING RETURNING *')
+      .get(email, name, req.body.role === 'admin' ? 1 : 0);
     need(u, 'There is already an account with that email address.', 409);
     res.json({ sent: await tryInvite(u) });
   });

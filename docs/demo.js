@@ -96,7 +96,7 @@ const routes = {
     const email = clean(b.email, 254).toLowerCase(), name = clean(b.name, 60);
     need(name.length > 1, 'Please enter their name.');
     need(!s.users.some(u => u.email === email), 'There is already an account with that email address.', 409);
-    const u = { id: Math.max(...s.users.map(x => x.id)) + 1, email, name, admin: 0, disabled: 0, confirmed: 0 };
+    const u = { id: Math.max(...s.users.map(x => x.id)) + 1, email, name, admin: b.role === 'admin' ? 1 : 0, disabled: 0, confirmed: 0 };
     s.users.push(u); link(u); return { sent: true };
   },
   '/admin/invite': b => { link(user(b.id)); return { sent: true }; },
