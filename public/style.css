@@ -119,3 +119,4 @@ summary { cursor: pointer; padding: 10px 0; color: var(--green-dark); font-weigh
 .visitor p { flex: 1 1 240px; }
 .cell.free { color: var(--green-dark); }
 .usage td:first-child { overflow-wrap: anywhere; } .usage .who { display: block; color: var(--muted); }
+.tel { white-space: nowrap; font-weight: 600; }

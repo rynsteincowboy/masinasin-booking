@@ -54,6 +54,8 @@ function ask(title, lines, yes, { danger = true, no = 'Go back', extra } = {}) {
 }
 const field = (label, input, note) => h('label', { class: 'field' }, label, input, note && h('small', {}, note));
 const NAME_NOTE = h('strong', { class: 'important' }, 'Other members will see this on the schedule.');
+const phone = n => h('a', { class: 'tel', href: 'tel:+1-' + n }, n);
+const callUs = () => ['contact Audrey at ', phone('403-647-6687'), ' or Lee at ', phone('403-360-1111'), '.'];
 const input = (name, props = {}) => h('input', { name, required: true, ...props });
 function form(kids, submitLabel, onsubmit) {
   const err = h('p', { class: 'err', role: 'alert' }), btn = h('button', { class: 'btn' }, submitLabel);
@@ -107,7 +109,7 @@ const pages = {
       async v => { await api('/login', v); await start('#/book'); }),
     h('p', {}, h('a', { href: '#/forgot' }, 'Forgot your password?')),
     h('a', { class: 'btn plain', href: '#/book' }, 'See the schedule'),
-    h('p', { class: 'muted' }, 'Anyone can see the schedule, but only members can book. To get an account, ask an administrator.')),
+    h('p', { class: 'muted' }, 'Anyone can see the schedule, but only members can book. To become a member, ', ...callUs())),
 
   forgot: () => gate('Choose a new password',
     form([emailField()], 'Email me a link', async v => { await api('/forgot', v); sent(v.email); }),
@@ -213,7 +215,7 @@ function drawDay() {
   for (let hr = folded; hr < 24; hr++) rows.push(h('div', { class: 'row' }, h('div', { class: 'time' }, hour(hr)), spaces.map(sp => cell(sp, hr))));
 
   view.root.replaceChildren(...[
-    !me && h('div', { class: 'panel visitor' }, h('p', {}, 'Only members can book. To become a member, ask an administrator.'), h('a', { class: 'btn', href: '#/login' }, 'Sign in to book')),
+    !me && h('div', { class: 'panel visitor' }, h('p', {}, 'Only members can book. To become a member, ', ...callUs()), h('a', { class: 'btn', href: '#/login' }, 'Sign in to book')),
     h('div', { class: 'dayhead' }, h('h1', {}, (isToday ? 'Today, ' : '') + fmtDate(date, isToday ? { month: 'long', day: 'numeric' } : undefined)),
       h('div', { class: 'acts' }, !isToday && h('button', { class: 'btn plain', onclick: () => goDay(now.date) }, 'Today'),
         h('input', { type: 'date', 'aria-label': 'Go to a date', value: date, onchange: e => e.target.value && goDay(e.target.value) }))),
