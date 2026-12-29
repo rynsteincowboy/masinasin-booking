@@ -151,7 +151,7 @@ const pages = {
       field('Current password', input('current', { type: 'password', autocomplete: 'current-password', required: false })),
       field('New password', input('password', { type: 'password', autocomplete: 'new-password', minlength: 8, required: false }), 'Leave blank to keep your current one.'),
     ], 'Save changes', async v => { await api('/account', v); toast('Changes saved.'); await start('#/account'); })),
-    h('div', {}, h('button', { class: 'btn plain', onclick: e => act(e.currentTarget, async () => { await api('/logout', {}); await start('#/login'); }) }, 'Sign out'))),
+    h('div', {}, h('button', { class: 'btn plain', onclick: signOut }, 'Sign out'))),
 
   // ---- Administration ----
   async admin(tab = 'members') {
@@ -370,6 +370,7 @@ const adminTabs = {
 };
 
 // ---- Getting around ----
+const signOut = e => act(e.currentTarget, async () => { await api('/logout', {}); await start('#/login'); });
 const PUBLIC = ['login', 'forgot', 'set'];
 let turn = 0;
 async function route() {
@@ -383,7 +384,9 @@ async function route() {
   $('bar').replaceChildren();
   const open = page === 'book' || (me && page !== 'set');
   $('top').replaceChildren(...(open ? [h('div', { class: 'in' },
-    h('a', { class: 'brand', href: '#/book' }, h('img', { src: 'mark.svg', alt: '', width: 52, height: 52 }), 'Masinasin Community Center'),
+    h('div', { class: 'top' },
+      h('a', { class: 'brand', href: '#/book' }, h('img', { src: 'mark.svg', alt: '', width: 52, height: 52 }), 'Masinasin Community Center'),
+      me && h('button', { class: 'signout', onclick: signOut }, 'Sign out')),
     h('nav', { 'aria-label': 'Main' }, (!me ? [['book', 'Schedule'], ['login', 'Sign in']] : [['book', 'Book'], ['mine', 'My bookings'], ['account', 'Account'], ...(me.admin ? [['admin', 'Admin']] : [])])
       .map(([k, v]) => h('a', { href: '#/' + k, 'aria-current': k === page && 'page' }, v))))] : []));
   let node;
@@ -398,6 +401,7 @@ async function start(hash) {
   }
   if (hash) history.replaceState(null, '', hash);
   await route();
+  if (hash) scrollTo(0, 0);
 }
 addEventListener('hashchange', () => { scrollTo(0, 0); route(); });
 
